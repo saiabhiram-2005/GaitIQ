@@ -1,0 +1,48 @@
+# ============================================================
+# .antigravityignore
+# Prevents the agent from indexing heavy or irrelevant
+# directories when loading project context.
+# ============================================================
+
+# ML raw data and model checkpoints (large binary/CSV files)
+ml/data/raw/
+ml/checkpoints/
+ml/**/*.tflite
+ml/**/*.h5
+ml/**/*.keras
+ml/**/*.npy
+ml/**/*.npz
+ml/**/*.pkl
+ml/**/*.parquet
+ml/**/*.csv
+
+# Node modules (never needs to be read by agent)
+node_modules/
+app/node_modules/
+
+# Expo build output
+.expo/
+.expo-shared/
+web-build/
+
+# PlatformIO build artifacts
+.pio/
+.pioenvs/
+.piolibdeps/
+firmware/**/build/
+firmware/**/.pio/
+
+# Python bytecode and caches
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# Jupyter checkpoint files
+.ipynb_checkpoints/

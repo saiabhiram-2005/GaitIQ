@@ -1,1 +1,1 @@
-# IDP2026
+# AI-Powered Smart Insole — Gait Asymmetry Detection System

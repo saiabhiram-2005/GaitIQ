@@ -1,0 +1,4 @@
+# This file keeps the tflite_export/ directory tracked by git.
+# Outputs written here at runtime:
+#   - lstm_fatigue.tflite  (INT8 quantised model)
+#   - scaler.pkl           (StandardScaler fitted on training data)
