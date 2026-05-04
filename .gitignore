@@ -1,0 +1,92 @@
+# ============================================================
+# Python
+# ============================================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.env
+.venv
+env/
+venv/
+ENV/
+*.egg-info/
+dist/
+build/
+*.egg
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ML — raw data and checkpoints (large files, not tracked)
+/ml/data/raw/
+/ml/checkpoints/
+
+# TFLite binaries in ml/ (model assets live in /app/assets/ after handoff)
+/ml/**/*.tflite
+/ml/**/*.h5
+/ml/**/*.keras
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb
+
+# ============================================================
+# Node / React Native / Expo
+# ============================================================
+node_modules/
+.expo/
+.expo-shared/
+dist/
+web-build/
+*.jsbundle
+*.hbc
+
+# React Native Metro cache
+.metro-health-check*
+.metro/
+
+# ============================================================
+# Arduino / PlatformIO
+# ============================================================
+.pio/
+.pioenvs/
+.piolibdeps/
+build/
+*.bin
+*.elf
+*.hex
+*.map
+
+# ============================================================
+# Firebase / Secrets
+# ============================================================
+google-services.json
+GoogleService-Info.plist
+serviceAccountKey.json
+*.pem
+*.p8
+*.p12
+*.key
+
+# ============================================================
+# OS files
+# ============================================================
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+Desktop.ini
+
+# ============================================================
+# IDEs and editors
+# ============================================================
+.vscode/
+.idea/
+*.swp
+*.swo
+*~

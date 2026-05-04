@@ -1,0 +1,26 @@
+# ============================================================
+# ml/requirements.txt
+# Pinned for Google Colab (Python 3.10, CUDA 12.x) compatibility.
+# Install with: pip install -r ml/requirements.txt
+# ============================================================
+
+# Deep learning framework — TF 2.15 is the last stable release
+# that ships with Keras 2 and full TFLite INT8 quantisation support.
+tensorflow==2.15.0
+
+# Dataset download from Kaggle Hub
+kagglehub
+
+# Data wrangling
+pandas
+numpy
+
+# Preprocessing, metrics, class-weight computation
+scikit-learn
+
+# Plotting (loss curves, confusion matrix, ROC)
+matplotlib
+seaborn
+
+# Scaler persistence (saved to ml/tflite_export/scaler.pkl)
+joblib
