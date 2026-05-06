@@ -1,291 +1,487 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Svg, Circle } from 'react-native-svg';
-import Animated, { useSharedValue, useAnimatedStyle, withRepeat, withTiming, withSequence } from 'react-native-reanimated';
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  Pressable,
+  Modal,
+  Animated,
+  Dimensions,
+} from 'react-native';
+import { Feather } from '@expo/vector-icons';
+import Svg, { Circle, Path, Defs, LinearGradient as SvgLinearGradient, Stop } from 'react-native-svg';
 import { theme } from '../theme';
 import { useSessionStore } from '../store/useSessionStore';
-import { SparkLine } from '../components/SparkLine';
+import { RiskBadge } from '../components/RiskBadge';
+import { LiveStrideFeed } from '../components/LiveStrideFeed';
+import { usePulseAnimation, useScalePress } from '../utils/animations';
 
-export const SessionScreen = () => {
-  const { activeSession, startSession, stopSession, fatigueScore, gsiScore, cadence, strideHistory } = useSessionStore();
-  const [timer, setTimer] = useState(0);
-  
-  const pulseAnim = useSharedValue(1);
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const RING_SIZE = 240;
+const RING_RADIUS = 100;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+const STROKE_WIDTH = 12;
 
-  useEffect(() => {
-    if (activeSession) {
-      pulseAnim.value = withRepeat(
-        withSequence(
-          withTiming(0.4, { duration: 800 }),
-          withTiming(1, { duration: 800 })
-        ),
-        -1,
-        true
-      );
-      
-      const interval = setInterval(() => {
-        setTimer(prev => prev + 1);
-      }, 1000);
-      return () => clearInterval(interval);
-    } else {
-      pulseAnim.value = 1;
-    }
-  }, [activeSession, pulseAnim]);
+function getRiskLevel(fatigue: number): 'safe' | 'caution' | 'critical' {
+  if (fatigue < 0.4) return 'safe';
+  if (fatigue < 0.7) return 'caution';
+  return 'critical';
+}
 
-  const animatedDotStyle = useAnimatedStyle(() => ({
-    opacity: pulseAnim.value,
-  }));
-  
-  const animatedBorderStyle = useAnimatedStyle(() => ({
-    borderColor: activeSession ? theme.colors.danger : theme.colors.primary,
-    borderWidth: activeSession ? withRepeat(withSequence(withTiming(4, {duration: 1000}), withTiming(2, {duration: 1000})), -1, true) : 2,
-  }));
+function getFatigueStatus(score: number): string {
+  if (score < 0.4) return 'PERFORMING WELL';
+  if (score < 0.7) return 'MONITOR FATIGUE';
+  return '⚠ REDUCE INTENSITY';
+}
 
-  const formatTime = (seconds: number) => {
-    const h = Math.floor(seconds / 3600);
-    const m = Math.floor((seconds % 3600) / 60);
-    const s = seconds % 60;
-    return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
-  };
+function getFatigueColor(score: number): string {
+  if (score < 0.4) return theme.colors.semantic.success;
+  if (score < 0.7) return theme.colors.semantic.warning;
+  return theme.colors.semantic.danger;
+}
 
-  const getFatigueColor = (score: number) => {
-    if (score > 0.85) return theme.colors.danger;
-    if (score > 0.7) return theme.colors.warning;
-    return theme.colors.primary;
-  };
-  
-  const getFatigueStatus = (score: number) => {
-    if (score > 0.85) return 'HIGH RISK — SLOW DOWN';
-    if (score > 0.7) return 'MONITOR';
-    return 'OPTIMAL';
-  };
+interface FatigueRingProps {
+  score: number;
+}
 
-  const fatigueColor = getFatigueColor(fatigueScore);
+const FatigueRing: React.FC<FatigueRingProps> = ({ score }) => {
+  const clampedScore = Math.max(0, Math.min(1, score));
+  const strokeDashoffset = RING_CIRCUMFERENCE * (1 - clampedScore);
+  const fatigueColor = getFatigueColor(score);
+  const status = getFatigueStatus(score);
 
   return (
-    <SafeAreaView style={styles.container}>
-      
-      {/* Top Session Timer */}
-      <View style={styles.timerContainer}>
-        <Animated.View style={[styles.recordingDot, animatedDotStyle]} />
-        <Text style={styles.timerText}>{formatTime(timer)}</Text>
+    <View style={styles.ringContainer}>
+      <Svg
+        width={RING_SIZE}
+        height={RING_SIZE}
+        viewBox={`0 0 ${RING_SIZE} ${RING_SIZE}`}
+      >
+        <Defs>
+          <SvgLinearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
+            <Stop offset="0" stopColor={theme.colors.brand.primary} />
+            <Stop offset="1" stopColor={theme.colors.brand.secondary} />
+          </SvgLinearGradient>
+        </Defs>
+        {/* Background ring */}
+        <Circle
+          cx={RING_SIZE / 2}
+          cy={RING_SIZE / 2}
+          r={RING_RADIUS}
+          fill="none"
+          stroke={theme.colors.line.subtle}
+          strokeWidth={STROKE_WIDTH}
+        />
+        {/* Foreground arc */}
+        <Circle
+          cx={RING_SIZE / 2}
+          cy={RING_SIZE / 2}
+          r={RING_RADIUS}
+          fill="none"
+          stroke="url(#ringGrad)"
+          strokeWidth={STROKE_WIDTH}
+          strokeDasharray={`${RING_CIRCUMFERENCE} ${RING_CIRCUMFERENCE}`}
+          strokeDashoffset={strokeDashoffset}
+          strokeLinecap="round"
+          transform={`rotate(-90, ${RING_SIZE / 2}, ${RING_SIZE / 2})`}
+        />
+      </Svg>
+
+      {/* Inner content */}
+      <View style={styles.ringInner}>
+        <Text style={styles.ringLabel}>FATIGUE INDEX</Text>
+        <Text style={[styles.ringValue, { color: fatigueColor }]}>
+          {score.toFixed(2)}
+        </Text>
+        <Text style={[styles.ringStatus, { color: fatigueColor }]}>
+          {status}
+        </Text>
+      </View>
+    </View>
+  );
+};
+
+export const SessionScreen: React.FC = () => {
+  const { fatigueScore, gsiScore, cadence, stanceAsymmetry, strideHistory, activeSession } = useSessionStore();
+  const [seconds, setSeconds] = useState(0);
+  const [showEndModal, setShowEndModal] = useState(false);
+  const modalAnim = useRef(new Animated.Value(300)).current;
+  const pulseOpacity = usePulseAnimation(0.3, 1.0, 900);
+  const { onPressIn, onPressOut, animatedStyle: stopBtnStyle } = useScalePress(0.9);
+  const riskLevel = getRiskLevel(fatigueScore);
+
+  // Session timer
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setSeconds(s => s + 1);
+    }, 1000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const formatTime = (s: number): string => {
+    const h = Math.floor(s / 3600).toString().padStart(2, '0');
+    const m = Math.floor((s % 3600) / 60).toString().padStart(2, '0');
+    const sec = (s % 60).toString().padStart(2, '0');
+    return `${h}:${m}:${sec}`;
+  };
+
+  const openEndModal = () => {
+    setShowEndModal(true);
+    Animated.timing(modalAnim, {
+      toValue: 0,
+      duration: 300,
+      useNativeDriver: true,
+    }).start();
+  };
+
+  const closeEndModal = () => {
+    Animated.timing(modalAnim, {
+      toValue: 300,
+      duration: 250,
+      useNativeDriver: true,
+    }).start(() => setShowEndModal(false));
+  };
+
+  const getAsymColor = (a: number) => {
+    if (a < 5) return theme.colors.semantic.success;
+    if (a < 15) return theme.colors.semantic.warning;
+    return theme.colors.semantic.danger;
+  };
+
+  return (
+    <View style={styles.screen}>
+      {/* ── Top Bar ── */}
+      <View style={styles.topBar}>
+        <Pressable style={styles.backBtn} android_ripple={null}>
+          <Feather name="chevron-down" size={22} color={theme.colors.text.secondary} />
+        </Pressable>
+        <View style={styles.topCenter}>
+          <Text style={styles.liveLabel}>LIVE SESSION</Text>
+          <Text style={styles.timer}>{formatTime(seconds)}</Text>
+        </View>
+        <RiskBadge level={riskLevel} />
       </View>
 
-      {/* Center Fatigue Gauge */}
-      <View style={styles.gaugeContainer}>
-        <Svg width="240" height="240" viewBox="0 0 240 240">
-          <Circle cx="120" cy="120" r="110" stroke={theme.colors.border} strokeWidth="15" fill="none" />
-          <Circle 
-            cx="120" cy="120" r="110" 
-            stroke={fatigueColor} 
-            strokeWidth="15" 
-            fill="none" 
-            strokeDasharray={`${fatigueScore * 690} 690`} 
-            strokeLinecap="round" 
-            transform="rotate(-90 120 120)" 
-          />
-        </Svg>
-        <View style={styles.gaugeContent}>
-          <Text style={[styles.gaugeScore, { color: fatigueColor }]}>{fatigueScore.toFixed(2)}</Text>
-          <Text style={styles.gaugeLabel}>Fatigue</Text>
-          <Text style={[styles.gaugeStatus, { color: fatigueColor }]}>{getFatigueStatus(fatigueScore)}</Text>
+      {/* Recording indicator */}
+      <View style={styles.recordingRow}>
+        <Animated.View style={[styles.recDot, { opacity: pulseOpacity }]} />
+        <Text style={styles.recLabel}>RECORDING</Text>
+      </View>
+
+      {/* ── Fatigue Ring ── */}
+      <View style={styles.ringSection}>
+        <FatigueRing score={fatigueScore} />
+      </View>
+
+      {/* ── 3 stat tiles ── */}
+      <View style={styles.statRow}>
+        <View style={[styles.statTile, { borderTopColor: theme.colors.brand.tertiary }]}>
+          <Text style={styles.statValue}>{cadence}</Text>
+          <Text style={styles.statLabel}>CADENCE</Text>
+          <Text style={styles.statUnit}>spm</Text>
+        </View>
+        <View style={[styles.statTile, { borderTopColor: theme.colors.brand.primary }]}>
+          <Text style={styles.statValue}>{gsiScore.toFixed(2)}</Text>
+          <Text style={styles.statLabel}>GSI</Text>
+          <Text style={styles.statUnit}>index</Text>
+        </View>
+        <View style={[styles.statTile, { borderTopColor: getAsymColor(stanceAsymmetry) }]}>
+          <Text style={[styles.statValue, { color: getAsymColor(stanceAsymmetry) }]}>
+            {stanceAsymmetry.toFixed(1)}%
+          </Text>
+          <Text style={styles.statLabel}>ASYM</Text>
+          <Text style={styles.statUnit}>stance</Text>
         </View>
       </View>
 
-      {/* Live Metric Tiles */}
-      <View style={styles.metricsRow}>
-        <View style={styles.metricTile}>
-          <Text style={styles.tileLabel}>Cadence</Text>
-          <Text style={styles.tileValue}>{cadence}</Text>
-          <SparkLine data={strideHistory.slice(0, 30).map(s => s.strideNumber)} color={theme.colors.primary} width={80} height={20} />
-        </View>
-        <View style={styles.metricTile}>
-          <Text style={styles.tileLabel}>GSI</Text>
-          <Text style={styles.tileValue}>{gsiScore.toFixed(2)}</Text>
-          <SparkLine data={strideHistory.slice(0, 30).map(s => 100 - s.asymmetry)} color={theme.colors.success} width={80} height={20} />
-        </View>
-        <View style={styles.metricTile}>
-          <Text style={styles.tileLabel}>Asymmetry</Text>
-          <Text style={styles.tileValue}>{strideHistory[0]?.asymmetry ?? 0}%</Text>
-          <SparkLine data={strideHistory.slice(0, 30).map(s => s.asymmetry)} color={theme.colors.warning} width={80} height={20} />
-        </View>
-      </View>
-
-      {/* Live Stride Feed */}
-      <View style={styles.feedContainer}>
-        <Text style={styles.feedTitle}>Live Stride Feed</Text>
+      {/* ── Live Stride Feed ── */}
+      <View style={styles.feedSection}>
         <View style={styles.feedHeader}>
-          <Text style={styles.feedCol}>#</Text>
-          <Text style={styles.feedCol}>L Stance</Text>
-          <Text style={styles.feedCol}>R Stance</Text>
-          <Text style={styles.feedCol}>Asym %</Text>
+          <Text style={styles.feedLabel}>LIVE STRIDES</Text>
+          <Text style={styles.feedCount}>{strideHistory.length} recorded</Text>
         </View>
-        <ScrollView style={styles.feedScroll}>
-          {strideHistory.map((stride) => {
-            const isImbalanced = stride.asymmetry > 15;
-            return (
-              <View key={stride.id} style={[styles.feedRow, isImbalanced && styles.feedRowImbalanced]}>
-                <Text style={styles.feedCell}>{stride.strideNumber}</Text>
-                <Text style={styles.feedCell}>{stride.leftStance}ms</Text>
-                <Text style={styles.feedCell}>{stride.rightStance}ms</Text>
-                <Text style={[styles.feedCell, isImbalanced && styles.feedCellDanger]}>{stride.asymmetry}%</Text>
-              </View>
-            );
-          })}
-        </ScrollView>
+        <LiveStrideFeed strides={strideHistory} maxRows={6} />
       </View>
 
-      {/* Floating Action Button */}
-      <Animated.View style={[styles.fabContainer, animatedBorderStyle]}>
-        <TouchableOpacity 
-          style={[styles.fab, { backgroundColor: activeSession ? theme.colors.danger : theme.colors.primary }]} 
-          onPress={() => activeSession ? stopSession() : startSession()}
+      {/* ── Stop FAB ── */}
+      <Animated.View style={[styles.fab, stopBtnStyle]}>
+        <Pressable
+          onPressIn={onPressIn}
+          onPressOut={onPressOut}
+          onPress={openEndModal}
+          android_ripple={null}
+          style={styles.fabBtn}
         >
-          <Text style={styles.fabText}>{activeSession ? 'STOP' : 'START'}</Text>
-        </TouchableOpacity>
+          <Feather name="square" size={26} color="#fff" />
+        </Pressable>
       </Animated.View>
 
-    </SafeAreaView>
+      {/* ── End Session Modal ── */}
+      <Modal
+        visible={showEndModal}
+        transparent
+        animationType="none"
+        onRequestClose={closeEndModal}
+      >
+        <Pressable style={styles.modalOverlay} onPress={closeEndModal}>
+          <Animated.View
+            style={[
+              styles.modalSheet,
+              { transform: [{ translateY: modalAnim }] },
+            ]}
+          >
+            <View style={styles.modalHandle} />
+            <Text style={styles.modalTitle}>END SESSION?</Text>
+            <Text style={styles.modalSubtitle}>
+              {formatTime(seconds)} elapsed · {strideHistory.length} strides recorded
+            </Text>
+            <View style={styles.modalBtns}>
+              <Pressable
+                style={styles.cancelBtn}
+                onPress={closeEndModal}
+                android_ripple={null}
+              >
+                <Text style={styles.cancelBtnText}>CANCEL</Text>
+              </Pressable>
+              <Pressable
+                style={styles.confirmBtn}
+                onPress={closeEndModal}
+                android_ripple={null}
+              >
+                <Text style={styles.confirmBtnText}>CONFIRM</Text>
+              </Pressable>
+            </View>
+          </Animated.View>
+        </Pressable>
+      </Modal>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
+  screen: {
     flex: 1,
-    backgroundColor: theme.colors.background,
+    backgroundColor: theme.colors.bg.base,
+    paddingTop: 60,
   },
-  timerContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
+  topBar: {
     flexDirection: 'row',
-    paddingVertical: theme.spacing.s24,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: theme.space[5],
+    marginBottom: theme.space[2],
   },
-  recordingDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: theme.colors.success,
-    marginRight: theme.spacing.s12,
+  backBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 8,
+    backgroundColor: theme.colors.bg.elevated,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: theme.colors.line.default,
   },
-  timerText: {
-    fontSize: theme.typography.sizes.display,
-    fontFamily: 'Courier', // monospaced like
-    fontWeight: theme.typography.weights.bold,
-    color: theme.colors.textPrimary,
+  topCenter: {
+    alignItems: 'center',
   },
-  gaugeContainer: {
+  liveLabel: {
+    fontSize: theme.type.size.micro,
+    fontWeight: theme.type.weight.black,
+    color: theme.colors.text.tertiary,
+    letterSpacing: theme.type.tracking.widest,
+    marginBottom: 2,
+  },
+  timer: {
+    fontSize: theme.type.size.xl,
+    fontWeight: theme.type.weight.semibold,
+    color: theme.colors.text.primary,
+    fontVariant: ['tabular-nums'],
+    letterSpacing: theme.type.tracking.wide,
+  },
+  recordingRow: {
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    marginVertical: theme.spacing.s16,
+    gap: theme.space[2],
+    marginBottom: theme.space[3],
   },
-  gaugeContent: {
+  recDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: theme.colors.semantic.danger,
+  },
+  recLabel: {
+    fontSize: theme.type.size.micro,
+    fontWeight: theme.type.weight.black,
+    color: theme.colors.text.secondary,
+    letterSpacing: theme.type.tracking.widest,
+  },
+  ringSection: {
+    alignItems: 'center',
+    marginBottom: theme.space[4],
+  },
+  ringContainer: {
+    width: RING_SIZE,
+    height: RING_SIZE,
+    position: 'relative',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  ringInner: {
     position: 'absolute',
     alignItems: 'center',
+    paddingHorizontal: 20,
   },
-  gaugeScore: {
-    fontSize: theme.typography.sizes.display,
-    fontWeight: theme.typography.weights.black,
+  ringLabel: {
+    fontSize: theme.type.size.micro,
+    fontWeight: theme.type.weight.black,
+    color: theme.colors.text.tertiary,
+    letterSpacing: theme.type.tracking.widest,
+    marginBottom: 4,
   },
-  gaugeLabel: {
-    fontSize: theme.typography.sizes.md,
-    color: theme.colors.textSecondary,
-    marginBottom: theme.spacing.s4,
+  ringValue: {
+    fontSize: theme.type.size.display,
+    fontWeight: theme.type.weight.black,
+    letterSpacing: theme.type.tracking.tight,
+    lineHeight: 60,
   },
-  gaugeStatus: {
-    fontSize: theme.typography.sizes.sm,
-    fontWeight: theme.typography.weights.bold,
+  ringStatus: {
+    fontSize: theme.type.size.sm,
+    fontWeight: theme.type.weight.semibold,
+    marginTop: 4,
+    textAlign: 'center',
   },
-  metricsRow: {
+  statRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingHorizontal: theme.spacing.s16,
-    marginBottom: theme.spacing.s24,
+    paddingHorizontal: theme.space[5],
+    gap: theme.space[3],
+    marginBottom: theme.space[4],
   },
-  metricTile: {
-    backgroundColor: theme.colors.surfaceElevated,
-    borderRadius: theme.borderRadius.md,
-    padding: theme.spacing.s12,
+  statTile: {
+    flex: 1,
+    backgroundColor: theme.colors.bg.elevated,
+    borderRadius: 8,
+    padding: theme.space[3],
     alignItems: 'center',
+    borderTopWidth: 2,
+    borderTopColor: theme.colors.brand.primary,
+  },
+  statValue: {
+    fontSize: theme.type.size.lg,
+    fontWeight: theme.type.weight.bold,
+    color: theme.colors.text.primary,
+    fontVariant: ['tabular-nums'],
+  },
+  statLabel: {
+    fontSize: theme.type.size.micro,
+    fontWeight: theme.type.weight.black,
+    color: theme.colors.text.tertiary,
+    letterSpacing: theme.type.tracking.widest,
+    marginTop: 2,
+  },
+  statUnit: {
+    fontSize: theme.type.size.micro,
+    color: theme.colors.text.tertiary,
+  },
+  feedSection: {
     flex: 1,
-    marginHorizontal: theme.spacing.s4,
-  },
-  tileLabel: {
-    color: theme.colors.textSecondary,
-    fontSize: theme.typography.sizes.xs,
-    marginBottom: theme.spacing.s4,
-  },
-  tileValue: {
-    color: theme.colors.textPrimary,
-    fontSize: theme.typography.sizes.xl,
-    fontWeight: theme.typography.weights.bold,
-    marginBottom: theme.spacing.s8,
-  },
-  feedContainer: {
-    flex: 1,
-    backgroundColor: theme.colors.surface,
-    borderTopLeftRadius: theme.borderRadius.xl,
-    borderTopRightRadius: theme.borderRadius.xl,
-    padding: theme.spacing.s16,
-  },
-  feedTitle: {
-    color: theme.colors.textPrimary,
-    fontSize: theme.typography.sizes.lg,
-    fontWeight: theme.typography.weights.semibold,
-    marginBottom: theme.spacing.s12,
+    paddingHorizontal: theme.space[5],
   },
   feedHeader: {
     flexDirection: 'row',
-    borderBottomWidth: 1,
-    borderBottomColor: theme.colors.border,
-    paddingBottom: theme.spacing.s8,
-    marginBottom: theme.spacing.s8,
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: theme.space[3],
   },
-  feedCol: {
-    flex: 1,
-    color: theme.colors.textSecondary,
-    fontSize: theme.typography.sizes.sm,
-    textAlign: 'center',
+  feedLabel: {
+    fontSize: theme.type.size.sm,
+    fontWeight: theme.type.weight.semibold,
+    color: theme.colors.text.secondary,
+    letterSpacing: theme.type.tracking.wider,
   },
-  feedScroll: {
-    flex: 1,
-  },
-  feedRow: {
-    flexDirection: 'row',
-    paddingVertical: theme.spacing.s8,
-    borderBottomWidth: 1,
-    borderBottomColor: theme.colors.border + '80',
-  },
-  feedRowImbalanced: {
-    backgroundColor: theme.colors.warning + '20',
-  },
-  feedCell: {
-    flex: 1,
-    color: theme.colors.textPrimary,
-    fontSize: theme.typography.sizes.sm,
-    textAlign: 'center',
-  },
-  feedCellDanger: {
-    color: theme.colors.warning,
-    fontWeight: theme.typography.weights.bold,
-  },
-  fabContainer: {
-    position: 'absolute',
-    bottom: theme.spacing.s24,
-    right: theme.spacing.s24,
-    borderRadius: 35,
-    padding: 4, // border width
+  feedCount: {
+    fontSize: theme.type.size.xs,
+    color: theme.colors.text.tertiary,
   },
   fab: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
+    position: 'absolute',
+    bottom: 40,
+    right: 24,
+    ...theme.shadow.glow(theme.colors.semantic.danger),
+  },
+  fabBtn: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: theme.colors.semantic.danger,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  fabText: {
-    color: theme.colors.background,
-    fontWeight: theme.typography.weights.bold,
-    fontSize: theme.typography.sizes.sm,
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.7)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    backgroundColor: theme.colors.bg.overlay,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: theme.space[6],
+    paddingBottom: 48,
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.line.emphasis,
+  },
+  modalHandle: {
+    width: 36,
+    height: 4,
+    backgroundColor: theme.colors.line.emphasis,
+    borderRadius: 2,
+    alignSelf: 'center',
+    marginBottom: theme.space[5],
+  },
+  modalTitle: {
+    fontSize: theme.type.size.xxl,
+    fontWeight: theme.type.weight.black,
+    color: theme.colors.text.primary,
+    marginBottom: theme.space[2],
+    letterSpacing: theme.type.tracking.tight,
+  },
+  modalSubtitle: {
+    fontSize: theme.type.size.sm,
+    color: theme.colors.text.secondary,
+    marginBottom: theme.space[6],
+  },
+  modalBtns: {
+    flexDirection: 'row',
+    gap: theme.space[3],
+  },
+  cancelBtn: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: theme.colors.line.emphasis,
+    borderRadius: 8,
+    paddingVertical: theme.space[4],
+    alignItems: 'center',
+  },
+  cancelBtnText: {
+    fontSize: theme.type.size.sm,
+    fontWeight: theme.type.weight.semibold,
+    color: theme.colors.text.secondary,
+    letterSpacing: theme.type.tracking.wide,
+  },
+  confirmBtn: {
+    flex: 1,
+    backgroundColor: theme.colors.semantic.danger,
+    borderRadius: 8,
+    paddingVertical: theme.space[4],
+    alignItems: 'center',
+    ...theme.shadow.glow(theme.colors.semantic.danger),
+  },
+  confirmBtnText: {
+    fontSize: theme.type.size.sm,
+    fontWeight: theme.type.weight.black,
+    color: '#fff',
+    letterSpacing: theme.type.tracking.wide,
   },
 });

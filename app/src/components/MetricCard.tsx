@@ -1,81 +1,132 @@
-import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import React, { useEffect, useRef } from 'react';
+import { View, Text, Animated, StyleSheet } from 'react-native';
 import { theme } from '../theme';
+import { useSlideIn } from '../utils/animations';
 
 interface MetricCardProps {
   title: string;
   value: string | number;
   unit?: string;
-  icon?: keyof typeof Ionicons.glyphMap;
-  color?: string;
+  subtitle?: string;
   trend?: 'up' | 'down' | 'neutral';
+  accentColor?: string;
+  size?: 'sm' | 'md' | 'lg';
+  index?: number;
 }
 
 export const MetricCard: React.FC<MetricCardProps> = ({
   title,
   value,
   unit,
-  icon,
-  color = theme.colors.primary,
+  subtitle,
   trend,
+  accentColor = theme.colors.brand.primary,
+  size = 'md',
+  index = 0,
 }) => {
+  const slideStyle = useSlideIn('bottom', index * 50);
+
+  const valueSize = size === 'sm'
+    ? theme.type.size.xxl
+    : size === 'lg'
+    ? theme.type.size.xxxl
+    : theme.type.size.xxl;
+
+  const trendColor =
+    trend === 'up'
+      ? theme.colors.semantic.success
+      : trend === 'down'
+      ? theme.colors.semantic.danger
+      : theme.colors.text.tertiary;
+
+  const trendArrow = trend === 'up' ? '↑' : trend === 'down' ? '↓' : '–';
+
   return (
-    <View style={styles.card}>
-      <View style={styles.header}>
-        {icon && <Ionicons name={icon} size={16} color={theme.colors.textSecondary} />}
+    <Animated.View style={[styles.card, { borderColor: accentColor + '20' }, slideStyle]}>
+      {/* Accent top line */}
+      <View style={[styles.accentLine, { backgroundColor: accentColor }]} />
+
+      {/* Top row */}
+      <View style={styles.topRow}>
         <Text style={styles.title}>{title}</Text>
+        {trend && (
+          <Text style={[styles.trend, { color: trendColor }]}>{trendArrow}</Text>
+        )}
       </View>
-      <View style={styles.content}>
-        <Text style={[styles.value, { color }]}>{value}</Text>
-        {unit && <Text style={styles.unit}>{unit}</Text>}
+
+      {/* Value row */}
+      <View style={styles.valueRow}>
+        <Text style={[styles.value, { fontSize: valueSize, color: accentColor }]}>
+          {typeof value === 'number'
+            ? value < 1 && value > 0
+              ? value.toFixed(2)
+              : value.toString()
+            : value}
+        </Text>
+        {unit ? <Text style={styles.unit}>{unit}</Text> : null}
       </View>
-      {trend && (
-        <View style={styles.trendContainer}>
-          <Ionicons 
-            name={trend === 'up' ? 'arrow-up' : trend === 'down' ? 'arrow-down' : 'remove'} 
-            size={14} 
-            color={trend === 'up' ? theme.colors.danger : theme.colors.success} 
-          />
-        </View>
-      )}
-    </View>
+
+      {/* Subtitle */}
+      {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+    </Animated.View>
   );
 };
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: theme.colors.surfaceElevated,
-    borderRadius: theme.borderRadius.md,
-    padding: theme.spacing.s16,
+    backgroundColor: theme.colors.bg.surface,
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: theme.space[4],
     minWidth: 120,
-    marginRight: theme.spacing.s12,
+    overflow: 'hidden',
+    ...theme.shadow.md,
   },
-  header: {
+  accentLine: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 2,
+    borderTopLeftRadius: 12,
+    borderTopRightRadius: 12,
+  },
+  topRow: {
     flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: theme.spacing.s8,
+    marginBottom: theme.space[2],
+    marginTop: theme.space[1],
   },
   title: {
-    color: theme.colors.textSecondary,
-    fontSize: theme.typography.sizes.sm,
-    marginLeft: theme.spacing.s4,
-    fontWeight: theme.typography.weights.medium,
+    fontSize: theme.type.size.micro,
+    fontWeight: theme.type.weight.black,
+    color: theme.colors.text.tertiary,
+    letterSpacing: theme.type.tracking.widest,
   },
-  content: {
+  trend: {
+    fontSize: theme.type.size.sm,
+    fontWeight: theme.type.weight.bold,
+  },
+  valueRow: {
     flexDirection: 'row',
-    alignItems: 'baseline',
+    alignItems: 'flex-end',
+    gap: 4,
   },
   value: {
-    fontSize: theme.typography.sizes.xl,
-    fontWeight: theme.typography.weights.bold,
+    fontWeight: theme.type.weight.black,
+    lineHeight: undefined,
   },
   unit: {
-    color: theme.colors.textSecondary,
-    fontSize: theme.typography.sizes.sm,
-    marginLeft: theme.spacing.s4,
+    fontSize: theme.type.size.sm,
+    fontWeight: theme.type.weight.medium,
+    color: theme.colors.text.secondary,
+    marginBottom: 6,
   },
-  trendContainer: {
-    marginTop: theme.spacing.s4,
+  subtitle: {
+    fontSize: theme.type.size.xs,
+    color: theme.colors.text.tertiary,
+    marginTop: theme.space[1],
+    letterSpacing: theme.type.tracking.wide,
   },
 });

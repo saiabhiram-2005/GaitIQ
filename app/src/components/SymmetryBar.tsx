@@ -1,42 +1,136 @@
-import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import { View, Text, StyleSheet, Animated } from 'react-native';
 import { theme } from '../theme';
 
 interface SymmetryBarProps {
-  label: string;
   leftValue: number;
   rightValue: number;
+  label: string;
   unit?: string;
+  threshold?: number;
 }
 
-export const SymmetryBar: React.FC<SymmetryBarProps> = ({ label, leftValue, rightValue, unit = '' }) => {
-  const total = leftValue + rightValue;
-  const leftPercent = total > 0 ? (leftValue / total) * 100 : 50;
-  const rightPercent = total > 0 ? (rightValue / total) * 100 : 50;
-  
-  // Asymmetry threshold > 15%
-  const leftRatio = rightValue > 0 ? leftValue / rightValue : 1;
-  const rightRatio = leftValue > 0 ? rightValue / leftValue : 1;
-  const isLeftImbalanced = leftRatio > 1.15;
-  const isRightImbalanced = rightRatio > 1.15;
+export const SymmetryBar: React.FC<SymmetryBarProps> = ({
+  leftValue,
+  rightValue,
+  label,
+  unit = 'ms',
+  threshold = 15,
+}) => {
+  const maxVal = Math.max(leftValue, rightValue, 1);
+  const leftPct = leftValue / maxVal;
+  const rightPct = rightValue / maxVal;
+
+  const asymmetry = Math.abs(leftValue - rightValue) / ((leftValue + rightValue) / 2) * 100;
+
+  const asymColor =
+    asymmetry < 5
+      ? theme.colors.text.tertiary
+      : asymmetry < 15
+      ? theme.colors.semantic.warning
+      : theme.colors.semantic.danger;
+
+  const leftBarAnim = useRef(new Animated.Value(0)).current;
+  const rightBarAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const anim = Animated.parallel([
+      Animated.timing(leftBarAnim, {
+        toValue: leftPct,
+        duration: 600,
+        useNativeDriver: false,
+      }),
+      Animated.timing(rightBarAnim, {
+        toValue: rightPct,
+        duration: 600,
+        useNativeDriver: false,
+      }),
+    ]);
+    anim.start();
+    return () => anim.stop();
+  }, [leftPct, rightPct]);
+
+  const leftExceeds = asymmetry > threshold && leftValue > rightValue;
+  const rightExceeds = asymmetry > threshold && rightValue > leftValue;
+
+  const leftColor = leftExceeds ? theme.colors.semantic.danger : theme.colors.chart.left;
+  const rightColor = rightExceeds ? theme.colors.semantic.danger : theme.colors.chart.right;
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
+      {/* Label row */}
+      <View style={styles.labelRow}>
         <Text style={styles.label}>{label}</Text>
-        <Text style={styles.values}>
-          {Math.round(leftValue)}{unit} vs {Math.round(rightValue)}{unit}
-        </Text>
+        <View style={styles.labelRight}>
+          <Text style={[styles.asymValue, { color: asymColor }]}>
+            {asymmetry.toFixed(1)}%
+          </Text>
+          <Text style={styles.asymLabel}> ASYM</Text>
+        </View>
       </View>
-      <View style={styles.barContainer}>
-        <View style={[
-          styles.leftBar, 
-          { width: `${leftPercent}%`, backgroundColor: isLeftImbalanced ? theme.colors.danger : theme.colors.primary }
-        ]} />
-        <View style={[
-          styles.rightBar, 
-          { width: `${rightPercent}%`, backgroundColor: isRightImbalanced ? theme.colors.danger : theme.colors.secondary }
-        ]} />
+
+      {/* Bar row */}
+      <View style={styles.barRow}>
+        {/* Left bar — grows left from center */}
+        <View style={styles.leftBarContainer}>
+          <Animated.View
+            style={[
+              styles.leftBar,
+              {
+                width: leftBarAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: ['0%', '100%'],
+                }),
+                backgroundColor: leftColor,
+                shadowColor: leftExceeds ? leftColor : 'transparent',
+                shadowOpacity: leftExceeds ? 0.8 : 0,
+                shadowRadius: leftExceeds ? 8 : 0,
+                elevation: leftExceeds ? 6 : 0,
+              },
+            ]}
+          />
+          <View style={styles.leftLabel}>
+            <Text style={[styles.valueText, { color: leftColor }]}>
+              {leftValue}
+            </Text>
+            <Text style={styles.unitText}>{unit}</Text>
+          </View>
+        </View>
+
+        {/* Center divider */}
+        <View style={styles.centerDivider} />
+
+        {/* Right bar — grows right */}
+        <View style={styles.rightBarContainer}>
+          <View style={styles.rightLabel}>
+            <Text style={[styles.valueText, { color: rightColor }]}>
+              {rightValue}
+            </Text>
+            <Text style={styles.unitText}>{unit}</Text>
+          </View>
+          <Animated.View
+            style={[
+              styles.rightBar,
+              {
+                width: rightBarAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: ['0%', '100%'],
+                }),
+                backgroundColor: rightColor,
+                shadowColor: rightExceeds ? rightColor : 'transparent',
+                shadowOpacity: rightExceeds ? 0.8 : 0,
+                shadowRadius: rightExceeds ? 8 : 0,
+                elevation: rightExceeds ? 6 : 0,
+              },
+            ]}
+          />
+        </View>
+      </View>
+
+      {/* Foot labels */}
+      <View style={styles.footLabels}>
+        <Text style={[styles.footLabel, { color: theme.colors.chart.left }]}>L</Text>
+        <Text style={[styles.footLabel, { color: theme.colors.chart.right }]}>R</Text>
       </View>
     </View>
   );
@@ -44,32 +138,95 @@ export const SymmetryBar: React.FC<SymmetryBarProps> = ({ label, leftValue, righ
 
 const styles = StyleSheet.create({
   container: {
-    marginVertical: theme.spacing.s8,
+    marginBottom: theme.space[4],
   },
-  header: {
+  labelRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginBottom: theme.spacing.s4,
+    alignItems: 'center',
+    marginBottom: theme.space[2],
   },
   label: {
-    color: theme.colors.textPrimary,
-    fontSize: theme.typography.sizes.sm,
+    fontSize: theme.type.size.xs,
+    fontWeight: theme.type.weight.semibold,
+    color: theme.colors.text.secondary,
+    letterSpacing: theme.type.tracking.wider,
   },
-  values: {
-    color: theme.colors.textSecondary,
-    fontSize: theme.typography.sizes.sm,
-  },
-  barContainer: {
-    height: 8,
+  labelRight: {
     flexDirection: 'row',
-    borderRadius: theme.borderRadius.full,
-    overflow: 'hidden',
-    backgroundColor: theme.colors.surfaceElevated,
+    alignItems: 'center',
+  },
+  asymValue: {
+    fontSize: theme.type.size.xs,
+    fontWeight: theme.type.weight.bold,
+  },
+  asymLabel: {
+    fontSize: theme.type.size.micro,
+    color: theme.colors.text.tertiary,
+    letterSpacing: theme.type.tracking.wide,
+  },
+  barRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 20,
+  },
+  leftBarContainer: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
   },
   leftBar: {
-    height: '100%',
+    height: 6,
+    borderRadius: 3,
+    marginRight: 6,
+  },
+  leftLabel: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 2,
+    minWidth: 50,
+    justifyContent: 'flex-end',
+  },
+  centerDivider: {
+    width: 1,
+    height: 16,
+    backgroundColor: theme.colors.line.emphasis,
+    marginHorizontal: 6,
+  },
+  rightBarContainer: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   rightBar: {
-    height: '100%',
+    height: 6,
+    borderRadius: 3,
+    marginLeft: 6,
+  },
+  rightLabel: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 2,
+    minWidth: 50,
+  },
+  valueText: {
+    fontSize: theme.type.size.xs,
+    fontWeight: theme.type.weight.bold,
+    fontVariant: ['tabular-nums'],
+  },
+  unitText: {
+    fontSize: theme.type.size.micro,
+    color: theme.colors.text.tertiary,
+  },
+  footLabels: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: theme.space[1],
+  },
+  footLabel: {
+    fontSize: theme.type.size.micro,
+    fontWeight: theme.type.weight.black,
+    letterSpacing: theme.type.tracking.widest,
   },
 });

@@ -1,128 +1,177 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import Animated, { useSharedValue, useAnimatedStyle, withRepeat, withTiming, withSequence } from 'react-native-reanimated';
+import { Feather } from '@expo/vector-icons';
 import { theme } from '../theme';
+import { usePulseAnimation } from '../utils/animations';
+import { Animated } from 'react-native';
 
 interface DeviceStatusCardProps {
   name: string;
-  icon: keyof typeof Ionicons.glyphMap;
+  icon: string;
   connected: boolean;
-  battery: number;
+  battery?: number;
   lastSync?: string;
 }
 
-export const DeviceStatusCard: React.FC<DeviceStatusCardProps> = ({ name, icon, connected, battery, lastSync }) => {
-  const opacity = useSharedValue(0.5);
+export const DeviceStatusCard: React.FC<DeviceStatusCardProps> = ({
+  name,
+  icon,
+  connected,
+  battery,
+  lastSync,
+}) => {
+  const pulseOpacity = usePulseAnimation(0.3, 1.0, 1600);
 
-  useEffect(() => {
-    if (!connected) {
-      opacity.value = withRepeat(
-        withSequence(
-          withTiming(1, { duration: 800 }),
-          withTiming(0.2, { duration: 800 })
-        ),
-        -1,
-        true
-      );
-    } else {
-      opacity.value = 1;
-    }
-  }, [connected, opacity]);
+  const batteryColor =
+    battery === undefined
+      ? theme.colors.text.tertiary
+      : battery > 50
+      ? theme.colors.semantic.success
+      : battery > 20
+      ? theme.colors.semantic.warning
+      : theme.colors.semantic.danger;
 
-  const animatedDotStyle = useAnimatedStyle(() => ({
-    opacity: opacity.value,
-  }));
+  const batteryPct = battery ?? 0;
 
   return (
-    <View style={styles.card}>
-      <View style={styles.iconContainer}>
-        <Ionicons name={icon} size={24} color={connected ? theme.colors.primary : theme.colors.textSecondary} />
-      </View>
-      
-      <View style={styles.infoContainer}>
-        <Text style={styles.name}>{name}</Text>
-        <View style={styles.statusRow}>
-          <Animated.View style={[styles.statusDot, { backgroundColor: connected ? theme.colors.success : theme.colors.warning }, animatedDotStyle]} />
-          <Text style={styles.statusText}>{connected ? 'Connected' : 'Searching...'}</Text>
+    <View
+      style={[
+        styles.card,
+        connected
+          ? {
+              borderColor: theme.colors.semantic.success + '30',
+              backgroundColor: theme.colors.semantic.success + '08',
+              borderStyle: 'solid',
+            }
+          : {
+              borderColor: theme.colors.line.default,
+              backgroundColor: 'transparent',
+              borderStyle: 'dashed',
+            },
+      ]}
+    >
+      {/* Left: Icon + status dot */}
+      <View style={styles.iconSection}>
+        <View style={styles.iconCircle}>
+          <Feather name={icon as any} size={20} color={connected ? theme.colors.semantic.success : theme.colors.text.tertiary} />
         </View>
-        {lastSync && <Text style={styles.lastSync}>Last sync: {lastSync}</Text>}
+        {/* Status dot */}
+        <Animated.View
+          style={[
+            styles.statusDot,
+            connected
+              ? { backgroundColor: theme.colors.semantic.success }
+              : { backgroundColor: theme.colors.brand.primary, opacity: pulseOpacity },
+          ]}
+        />
       </View>
-      
-      <View style={styles.batteryContainer}>
-        <View style={styles.batteryIcon}>
-          <View style={[styles.batteryLevel, { width: `${battery}%`, backgroundColor: battery > 20 ? theme.colors.success : theme.colors.danger }]} />
+
+      {/* Center: Name + status */}
+      <View style={styles.centerSection}>
+        <Text style={styles.deviceName}>{name}</Text>
+        <Text
+          style={[
+            styles.statusLabel,
+            { color: connected ? theme.colors.semantic.success : theme.colors.text.tertiary },
+          ]}
+        >
+          {connected ? 'CONNECTED' : 'SEARCHING'}
+        </Text>
+        {lastSync && connected && (
+          <Text style={styles.syncLabel}>Synced {lastSync}</Text>
+        )}
+      </View>
+
+      {/* Right: Battery */}
+      {battery !== undefined && (
+        <View style={styles.batterySection}>
+          <Text style={[styles.batteryValue, { color: batteryColor }]}>{battery}%</Text>
+          <View style={styles.batteryTrack}>
+            <View
+              style={[
+                styles.batteryFill,
+                {
+                  width: `${batteryPct}%` as any,
+                  backgroundColor: batteryColor,
+                },
+              ]}
+            />
+          </View>
         </View>
-        <Text style={styles.batteryText}>{battery}%</Text>
-      </View>
+      )}
     </View>
   );
 };
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: theme.colors.surfaceElevated,
-    borderRadius: theme.borderRadius.md,
-    padding: theme.spacing.s16,
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: theme.spacing.s12,
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: theme.space[4],
+    marginBottom: theme.space[3],
+    gap: theme.space[3],
   },
-  iconContainer: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: theme.colors.surface,
+  iconSection: {
+    position: 'relative',
+    marginRight: theme.space[1],
+  },
+  iconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: theme.colors.bg.elevated,
     justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: theme.spacing.s16,
-  },
-  infoContainer: {
-    flex: 1,
-  },
-  name: {
-    color: theme.colors.textPrimary,
-    fontSize: theme.typography.sizes.md,
-    fontWeight: theme.typography.weights.semibold,
-    marginBottom: theme.spacing.s4,
-  },
-  statusRow: {
-    flexDirection: 'row',
     alignItems: 'center',
   },
   statusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    marginRight: theme.spacing.s4,
+    position: 'absolute',
+    bottom: 0,
+    right: 0,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    borderWidth: 2,
+    borderColor: theme.colors.bg.surface,
   },
-  statusText: {
-    color: theme.colors.textSecondary,
-    fontSize: theme.typography.sizes.sm,
+  centerSection: {
+    flex: 1,
   },
-  lastSync: {
-    color: theme.colors.textMuted,
-    fontSize: theme.typography.sizes.xs,
+  deviceName: {
+    fontSize: theme.type.size.sm,
+    fontWeight: theme.type.weight.semibold,
+    color: theme.colors.text.primary,
+    marginBottom: 2,
+  },
+  statusLabel: {
+    fontSize: theme.type.size.micro,
+    fontWeight: theme.type.weight.black,
+    letterSpacing: theme.type.tracking.widest,
+  },
+  syncLabel: {
+    fontSize: theme.type.size.micro,
+    color: theme.colors.text.tertiary,
     marginTop: 2,
   },
-  batteryContainer: {
+  batterySection: {
     alignItems: 'flex-end',
+    gap: 4,
   },
-  batteryIcon: {
-    width: 30,
-    height: 14,
-    borderWidth: 1,
-    borderColor: theme.colors.textSecondary,
-    borderRadius: 3,
-    padding: 1,
-    marginBottom: theme.spacing.s4,
+  batteryValue: {
+    fontSize: theme.type.size.sm,
+    fontWeight: theme.type.weight.bold,
+    fontVariant: ['tabular-nums'],
   },
-  batteryLevel: {
-    height: '100%',
-    borderRadius: 1,
+  batteryTrack: {
+    width: 40,
+    height: 4,
+    backgroundColor: theme.colors.bg.elevated,
+    borderRadius: 2,
+    overflow: 'hidden',
   },
-  batteryText: {
-    color: theme.colors.textSecondary,
-    fontSize: theme.typography.sizes.xs,
+  batteryFill: {
+    height: 4,
+    borderRadius: 2,
   },
 });
