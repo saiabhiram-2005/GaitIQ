@@ -1,476 +1,238 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
-  View,
-  Text,
-  ScrollView,
-  StyleSheet,
-  Pressable,
-  Animated,
+  View, Text, ScrollView, StatusBar, TouchableOpacity,
+  StyleSheet, Animated, Dimensions,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
-import { theme } from '../theme';
-import { RiskBadge } from '../components/RiskBadge';
-import { SymmetryBar } from '../components/SymmetryBar';
-import { usePulseAnimation, useScalePress } from '../utils/animations';
-import { mockAthletes, mockStrides, Athlete } from '../data/mockData';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useNavigation } from '@react-navigation/native';
+import { colors, typography, borderRadius } from '../theme';
+import { useTheme } from '../theme/ThemeContext';
+import { GlassCard } from '../components/GlassCard';
+import * as Haptics from 'expo-haptics';
+
+const { width } = Dimensions.get('window');
 
 type FilterTab = 'ALL' | 'OPTIMAL' | 'MONITOR' | 'ALERT';
 
-const FILTERS: FilterTab[] = ['ALL', 'OPTIMAL', 'MONITOR', 'ALERT'];
-
-function athleteRiskLevel(a: Athlete): 'safe' | 'caution' | 'critical' {
-  if (a.riskLevel === 'SAFE') return 'safe';
-  if (a.riskLevel === 'CAUTION') return 'caution';
-  return 'critical';
+interface Athlete {
+  id: string;
+  name: string;
+  initials: string;
+  role: string;
+  sessionTime: string;
+  fatigue: number;
+  gsi: number;
+  cadence: number;
+  status: 'optimal' | 'monitor' | 'alert';
 }
 
-function filterAthletes(athletes: Athlete[], tab: FilterTab): Athlete[] {
-  if (tab === 'ALL') return athletes;
-  if (tab === 'OPTIMAL') return athletes.filter(a => a.riskLevel === 'SAFE');
-  if (tab === 'MONITOR') return athletes.filter(a => a.riskLevel === 'CAUTION');
-  return athletes.filter(a => a.riskLevel === 'HIGH RISK');
-}
+const DEMO_ATHLETES: Athlete[] = [
+  { id: '1', name: 'Sarah Jenkins', initials: 'SJ', role: 'XC Varsity', sessionTime: '45m', fatigue: 0.82, gsi: 0.91, cadence: 172, status: 'alert' },
+  { id: '2', name: 'Marcus Webb', initials: 'MW', role: 'Track Sprinter', sessionTime: '1h 12m', fatigue: 0.35, gsi: 0.98, cadence: 178, status: 'optimal' },
+  { id: '3', name: 'Emma Davis', initials: 'ED', role: 'Marathon', sessionTime: '32m', fatigue: 0.54, gsi: 0.88, cadence: 164, status: 'monitor' },
+  { id: '4', name: 'Arjun Mehta', initials: 'AM', role: 'Trail Running', sessionTime: '58m', fatigue: 0.29, gsi: 0.95, cadence: 170, status: 'optimal' },
+];
 
-function getInitials(name: string): string {
-  return name
-    .split(' ')
-    .map(n => n[0])
-    .slice(0, 2)
-    .join('');
-}
+const AthleteCard = ({ athlete }: { athlete: Athlete }) => {
+  const { textPrimary, textSecondary, textTertiary, bgSeparator } = useTheme();
+  const navigation = useNavigation<any>();
+  const scaleAnim = useRef(new Animated.Value(1)).current;
 
-const LiveDot: React.FC = () => {
-  const op = usePulseAnimation(0.4, 1.0, 700);
-  return <Animated.View style={[styles.liveDot, { opacity: op }]} />;
-};
+  const statusColor =
+    athlete.status === 'optimal' ? colors.semantic.success :
+    athlete.status === 'monitor' ? colors.semantic.warning :
+    colors.semantic.danger;
 
-const AlertBorderPulse: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const op = usePulseAnimation(0.3, 1.0, 1200);
+  const statusLabel = athlete.status.toUpperCase();
+
+  const onPressIn = () => Animated.spring(scaleAnim, { toValue: 0.97, useNativeDriver: true }).start();
+  const onPressOut = () => Animated.spring(scaleAnim, { toValue: 1, useNativeDriver: true }).start();
+
   return (
-    <Animated.View style={{ opacity: op }}>
-      {children}
+    <Animated.View style={{ transform: [{ scale: scaleAnim }], marginBottom: 12 }}>
+      <TouchableOpacity onPressIn={onPressIn} onPressOut={onPressOut} onPress={() => navigation.navigate('Analysis', { athleteId: athlete.id })} activeOpacity={1}>
+        <GlassCard
+          padding={16}
+          glowColor={athlete.status === 'alert' ? colors.semantic.danger : undefined}
+        >
+          {athlete.status === 'alert' && (
+            <View style={[styles.alertStripe, { backgroundColor: colors.semantic.danger }]} />
+          )}
+          {/* Header row */}
+          <View style={styles.cardHeader}>
+            <View style={[styles.avatar, { backgroundColor: statusColor + '20', borderColor: statusColor + '40' }]}>
+              <Text style={[styles.avatarText, { color: statusColor }]}>{athlete.initials}</Text>
+            </View>
+            <View style={{ flex: 1, marginLeft: 12 }}>
+              <Text style={[styles.athleteName, { color: textPrimary }]}>{athlete.name}</Text>
+              <Text style={[styles.athleteRole, { color: textSecondary }]}>{athlete.role}</Text>
+            </View>
+            <View style={{ alignItems: 'flex-end' }}>
+              <View style={[styles.statusBadge, { backgroundColor: statusColor + '20' }]}>
+                <Text style={[styles.statusText, { color: statusColor }]}>{statusLabel}</Text>
+              </View>
+              <Text style={[styles.sessionTime, { color: textTertiary }]}>{athlete.sessionTime}</Text>
+            </View>
+          </View>
+
+          {/* Metric chips */}
+          <View style={[styles.divider, { backgroundColor: bgSeparator }]} />
+          <View style={styles.metricRow}>
+            {[
+              { label: 'FATIGUE', value: `${Math.round(athlete.fatigue * 100)}%`, color: athlete.fatigue > 0.7 ? colors.semantic.danger : colors.semantic.success },
+              { label: 'GSI', value: athlete.gsi.toFixed(2), color: colors.chart.gsi },
+              { label: 'CADENCE', value: `${athlete.cadence}`, color: colors.brand.primary },
+            ].map((m, i) => (
+              <View key={i} style={styles.metricChip}>
+                <Text style={[styles.chipValue, { color: m.color }]}>{m.value}</Text>
+                <Text style={[styles.chipLabel, { color: textTertiary }]}>{m.label}</Text>
+              </View>
+            ))}
+          </View>
+        </GlassCard>
+      </TouchableOpacity>
     </Animated.View>
   );
 };
 
-interface AthleteCardProps {
-  athlete: Athlete;
-}
+export const CoachScreen = () => {
+  const insets = useSafeAreaInsets();
+  const { bgBase, textPrimary, textSecondary, textTertiary, bgSeparator, bgElevated } = useTheme();
+  const [activeFilter, setActiveFilter] = useState<FilterTab>('ALL');
+  const headerFade = useRef(new Animated.Value(0)).current;
 
-const AthleteCard: React.FC<AthleteCardProps> = ({ athlete }) => {
-  const [expanded, setExpanded] = useState(false);
-  const heightAnim = useRef(new Animated.Value(0)).current;
-  const { onPressIn, onPressOut, animatedStyle } = useScalePress(0.98);
+  useEffect(() => {
+    Animated.timing(headerFade, { toValue: 1, duration: 600, useNativeDriver: true }).start();
+  }, []);
 
-  const isAlert = athlete.riskLevel === 'HIGH RISK';
-  const isCaution = athlete.riskLevel === 'CAUTION';
-  const riskLevel = athleteRiskLevel(athlete);
-
-  const connColor = isAlert
-    ? theme.colors.semantic.danger
-    : isCaution
-    ? theme.colors.semantic.warning
-    : theme.colors.semantic.success;
-
-  const toggleExpand = () => {
-    const toValue = expanded ? 0 : 1;
-    setExpanded(!expanded);
-    Animated.timing(heightAnim, {
-      toValue,
-      duration: 250,
-      useNativeDriver: false,
-    }).start();
-  };
-
-  const expandedHeight = heightAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, 160],
+  const filtered = DEMO_ATHLETES.filter(a => {
+    if (activeFilter === 'ALL') return true;
+    return a.status === activeFilter.toLowerCase();
   });
 
-  const cardContent = (
-    <Animated.View style={animatedStyle}>
-      <Pressable
-        onPressIn={onPressIn}
-        onPressOut={onPressOut}
-        onPress={toggleExpand}
-        android_ripple={null}
-        style={[
-          styles.athleteCard,
-          isAlert && {
-            borderColor: theme.colors.semantic.danger + '60',
-            backgroundColor: theme.colors.semantic.danger + '08',
-          },
-        ]}
-      >
-        {/* Alert accent bar */}
-        {isAlert && (
-          <View style={styles.alertAccentBar} />
-        )}
+  const alertCount = DEMO_ATHLETES.filter(a => a.status === 'alert').length;
 
-        <View style={styles.athleteRow}>
-          {/* Avatar */}
-          <View style={styles.avatarWrapper}>
-            <View style={styles.avatar}>
-              <Text style={styles.initials}>{getInitials(athlete.name)}</Text>
-            </View>
-            <View style={[styles.connDot, { backgroundColor: connColor }]} />
-          </View>
-
-          {/* Info */}
-          <View style={styles.athleteInfo}>
-            <Text style={styles.athleteName}>{athlete.name}</Text>
-            <Text style={styles.athleteMeta}>
-              {athlete.sport} · {athlete.team}
-            </Text>
-            <View style={styles.athleteMetrics}>
-              <Text style={[styles.metricInline, { color: theme.colors.semantic.warning }]}>
-                F {athlete.fatigueScore.toFixed(2)}
-              </Text>
-              <Text style={styles.metricSep}>·</Text>
-              <Text style={[styles.metricInline, { color: theme.colors.brand.primary }]}>
-                GSI {athlete.gsiScore.toFixed(2)}
-              </Text>
-            </View>
-          </View>
-
-          {/* Right */}
-          <View style={styles.athleteRight}>
-            <RiskBadge level={riskLevel} />
-            <Text style={styles.sessionTime}>{athlete.sessionDuration}</Text>
-          </View>
-        </View>
-
-        {/* Expanded section */}
-        <Animated.View style={{ height: expandedHeight, overflow: 'hidden' }}>
-          <View style={styles.expandedSection}>
-            <View style={styles.expandSeparator} />
-            <SymmetryBar
-              leftValue={255}
-              rightValue={isAlert ? 302 : 263}
-              label="STANCE TIME"
-              unit="ms"
-              threshold={15}
-            />
-            <View style={styles.strideSummary}>
-              <Text style={styles.strideSummaryLabel}>LAST 5 STRIDES AVG ASYM</Text>
-              <Text style={[styles.strideSummaryValue, { color: isAlert ? theme.colors.semantic.danger : theme.colors.semantic.success }]}>
-                {isAlert ? '18.4%' : '3.2%'}
-              </Text>
-            </View>
-            <Pressable
-              style={styles.sendAlertBtn}
-              android_ripple={null}
-            >
-              <Feather name="alert-triangle" size={14} color={theme.colors.semantic.danger} />
-              <Text style={styles.sendAlertText}>SEND ALERT</Text>
-            </Pressable>
-          </View>
-        </Animated.View>
-      </Pressable>
-    </Animated.View>
-  );
-
-  if (isAlert) {
-    return (
-      <AlertBorderPulse>
-        {cardContent}
-      </AlertBorderPulse>
-    );
-  }
-  return cardContent;
-};
-
-export const CoachScreen: React.FC = () => {
-  const [activeFilter, setActiveFilter] = useState<FilterTab>('ALL');
-  const filtered = filterAthletes(mockAthletes, activeFilter);
+  const tabs: FilterTab[] = ['ALL', 'OPTIMAL', 'MONITOR', 'ALERT'];
 
   return (
-    <ScrollView
-      style={styles.scroll}
-      contentContainerStyle={styles.content}
-      showsVerticalScrollIndicator={false}
-    >
+    <View style={[styles.container, { backgroundColor: bgBase }]}>
+      <StatusBar barStyle="light-content" />
+
       {/* Header */}
-      <View style={styles.header}>
+      <Animated.View style={[styles.header, { paddingTop: insets.top + 12, opacity: headerFade }]}>
         <View>
-          <Text style={styles.headerLabel}>SQUAD MONITOR</Text>
-          <View style={styles.headerRow}>
-            <Text style={styles.headerCount}>{mockAthletes.length} Athletes</Text>
-            <View style={styles.liveBadge}>
-              <LiveDot />
-              <Text style={styles.liveBadgeText}>LIVE</Text>
-            </View>
-          </View>
+          <Text style={[styles.title, { color: textPrimary }]}>Squad</Text>
+          <Text style={[styles.subtitle, { color: textTertiary }]}>{DEMO_ATHLETES.length} athletes • {alertCount} alert</Text>
         </View>
-      </View>
+        <TouchableOpacity
+          style={[styles.inviteBtn, { borderColor: colors.brand.primary + '50', backgroundColor: colors.brand.primaryMuted }]}
+          onPress={() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)}
+        >
+          <Feather name="user-plus" size={14} color={colors.brand.primary} style={{ marginRight: 6 }} />
+          <Text style={[styles.inviteBtnText, { color: colors.brand.primary }]}>Invite</Text>
+        </TouchableOpacity>
+      </Animated.View>
 
       {/* Filter tabs */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.filterRow}
-        style={styles.filterScroll}
-      >
-        {FILTERS.map((f) => (
-          <Pressable
-            key={f}
-            onPress={() => setActiveFilter(f)}
-            android_ripple={null}
-            style={[
-              styles.filterTab,
-              activeFilter === f && {
-                backgroundColor: theme.colors.brand.primary,
-              },
-            ]}
+      <View style={[styles.tabRow, { borderBottomColor: bgSeparator }]}>
+        {tabs.map(tab => (
+          <TouchableOpacity
+            key={tab}
+            onPress={() => {
+              setActiveFilter(tab);
+              Haptics.selectionAsync();
+            }}
+            style={styles.tab}
           >
-            <Text
-              style={[
-                styles.filterText,
-                {
-                  color: activeFilter === f
-                    ? theme.colors.text.inverse
-                    : theme.colors.text.secondary,
-                },
-              ]}
-            >
-              {f}
+            <Text style={[styles.tabText, {
+              color: activeFilter === tab ? colors.brand.primary : textTertiary,
+              fontWeight: activeFilter === tab ? '700' : '500',
+            }]}>
+              {tab}
             </Text>
-          </Pressable>
+            {tab === 'ALERT' && alertCount > 0 && (
+              <View style={styles.alertBadge}>
+                <Text style={styles.alertBadgeText}>{alertCount}</Text>
+              </View>
+            )}
+            {activeFilter === tab && (
+              <View style={[styles.tabUnderline, { backgroundColor: colors.brand.primary }]} />
+            )}
+          </TouchableOpacity>
         ))}
-      </ScrollView>
-
-      {/* Athlete cards */}
-      <View style={styles.cardList}>
-        {filtered.map((athlete) => (
-          <AthleteCard key={athlete.id} athlete={athlete} />
-        ))}
-        {filtered.length === 0 && (
-          <View style={styles.emptyState}>
-            <Feather name="check-circle" size={32} color={theme.colors.text.tertiary} />
-            <Text style={styles.emptyText}>No athletes in this category</Text>
-          </View>
-        )}
       </View>
-    </ScrollView>
+
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: insets.bottom + 100 }}
+      >
+        {filtered.length === 0 ? (
+          <GlassCard style={{ marginTop: 40, alignItems: 'center' }} padding={32}>
+            <Feather name="users" size={32} color={textTertiary} style={{ marginBottom: 12 }} />
+            <Text style={[styles.emptyTitle, { color: textPrimary }]}>No athletes here</Text>
+            <Text style={[styles.emptyText, { color: textSecondary }]}>
+              No athletes match the "{activeFilter}" filter right now.
+            </Text>
+          </GlassCard>
+        ) : (
+          filtered.map(a => <AthleteCard key={a.id} athlete={a} />)
+        )}
+
+        {/* Invite empty state (when no squad) */}
+        <GlassCard style={{ marginTop: 8 }} padding={24}>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <View style={[styles.inviteIconBox, { backgroundColor: colors.brand.primaryMuted }]}>
+              <Feather name="link" size={18} color={colors.brand.primary} />
+            </View>
+            <View style={{ flex: 1, marginLeft: 16 }}>
+              <Text style={[styles.inviteCardTitle, { color: textPrimary }]}>Invite your coach</Text>
+              <Text style={[styles.inviteCardText, { color: textSecondary }]}>
+                Share a link for your coach to monitor your sessions live
+              </Text>
+            </View>
+            <Feather name="chevron-right" size={20} color={textTertiary} />
+          </View>
+        </GlassCard>
+      </ScrollView>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
-  scroll: {
-    flex: 1,
-    backgroundColor: theme.colors.bg.base,
-  },
-  content: {
-    paddingBottom: 100,
-    paddingTop: 60,
-  },
-  header: {
-    paddingHorizontal: theme.space[5],
-    marginBottom: theme.space[4],
-  },
-  headerLabel: {
-    fontSize: theme.type.size.sm,
-    fontWeight: theme.type.weight.black,
-    color: theme.colors.text.tertiary,
-    letterSpacing: theme.type.tracking.widest,
-    marginBottom: 4,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.space[3],
-  },
-  headerCount: {
-    fontSize: theme.type.size.xl,
-    fontWeight: theme.type.weight.bold,
-    color: theme.colors.text.primary,
-  },
-  liveBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.space[1],
-    backgroundColor: theme.colors.semantic.danger + '20',
-    borderWidth: 1,
-    borderColor: theme.colors.semantic.danger + '40',
-    borderRadius: 4,
-    paddingHorizontal: theme.space[2],
-    paddingVertical: 3,
-  },
-  liveDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: theme.colors.semantic.danger,
-  },
-  liveBadgeText: {
-    fontSize: theme.type.size.micro,
-    fontWeight: theme.type.weight.black,
-    color: theme.colors.semantic.danger,
-    letterSpacing: theme.type.tracking.widest,
-  },
-  filterScroll: {
-    marginBottom: theme.space[5],
-  },
-  filterRow: {
-    paddingHorizontal: theme.space[5],
-    gap: theme.space[2],
-    flexDirection: 'row',
-  },
-  filterTab: {
-    paddingHorizontal: theme.space[4],
-    paddingVertical: theme.space[2],
-    borderRadius: 20,
-    backgroundColor: theme.colors.bg.elevated,
-    borderWidth: 1,
-    borderColor: theme.colors.line.default,
-  },
-  filterText: {
-    fontSize: theme.type.size.xs,
-    fontWeight: theme.type.weight.semibold,
-    letterSpacing: theme.type.tracking.wide,
-  },
-  cardList: {
-    paddingHorizontal: theme.space[5],
-    gap: theme.space[3],
-  },
-  athleteCard: {
-    backgroundColor: theme.colors.bg.surface,
-    borderWidth: 1,
-    borderColor: theme.colors.line.default,
-    borderRadius: 12,
-    overflow: 'hidden',
-    position: 'relative',
-  },
-  alertAccentBar: {
-    position: 'absolute',
-    left: 0,
-    top: 0,
-    bottom: 0,
-    width: 3,
-    backgroundColor: theme.colors.semantic.danger,
-    zIndex: 2,
-  },
-  athleteRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: theme.space[4],
-    gap: theme.space[3],
-  },
-  avatarWrapper: {
-    position: 'relative',
-  },
-  avatar: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: theme.colors.bg.elevated,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: theme.colors.line.emphasis,
-  },
-  initials: {
-    fontSize: theme.type.size.base,
-    fontWeight: theme.type.weight.bold,
-    color: theme.colors.text.primary,
-  },
-  connDot: {
-    position: 'absolute',
-    bottom: 0,
-    right: 0,
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    borderWidth: 2,
-    borderColor: theme.colors.bg.surface,
-  },
-  athleteInfo: {
-    flex: 1,
-  },
-  athleteName: {
-    fontSize: theme.type.size.md,
-    fontWeight: theme.type.weight.semibold,
-    color: theme.colors.text.primary,
-    marginBottom: 2,
-  },
-  athleteMeta: {
-    fontSize: theme.type.size.xs,
-    color: theme.colors.text.tertiary,
-    marginBottom: 4,
-  },
-  athleteMetrics: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.space[2],
-  },
-  metricInline: {
-    fontSize: theme.type.size.xs,
-    fontWeight: theme.type.weight.semibold,
-    fontVariant: ['tabular-nums'],
-  },
-  metricSep: {
-    fontSize: theme.type.size.xs,
-    color: theme.colors.text.tertiary,
-  },
-  athleteRight: {
-    alignItems: 'flex-end',
-    gap: theme.space[2],
-  },
-  sessionTime: {
-    fontSize: theme.type.size.xs,
-    color: theme.colors.text.tertiary,
-    fontVariant: ['tabular-nums'],
-  },
-  expandedSection: {
-    paddingHorizontal: theme.space[4],
-    paddingBottom: theme.space[4],
-  },
-  expandSeparator: {
-    height: 1,
-    backgroundColor: theme.colors.line.subtle,
-    marginBottom: theme.space[3],
-  },
-  strideSummary: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: theme.space[3],
-  },
-  strideSummaryLabel: {
-    fontSize: theme.type.size.micro,
-    fontWeight: theme.type.weight.black,
-    color: theme.colors.text.tertiary,
-    letterSpacing: theme.type.tracking.wider,
-  },
-  strideSummaryValue: {
-    fontSize: theme.type.size.sm,
-    fontWeight: theme.type.weight.bold,
-    fontVariant: ['tabular-nums'],
-  },
-  sendAlertBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.space[2],
-    borderWidth: 1,
-    borderColor: theme.colors.semantic.danger + '60',
-    borderRadius: 6,
-    paddingVertical: theme.space[2],
-    paddingHorizontal: theme.space[3],
-    alignSelf: 'flex-start',
-  },
-  sendAlertText: {
-    fontSize: theme.type.size.xs,
-    fontWeight: theme.type.weight.black,
-    color: theme.colors.semantic.danger,
-    letterSpacing: theme.type.tracking.wide,
-  },
-  emptyState: {
-    alignItems: 'center',
-    paddingVertical: theme.space[12],
-    gap: theme.space[3],
-  },
-  emptyText: {
-    fontSize: theme.type.size.sm,
-    color: theme.colors.text.tertiary,
-  },
+  container: { flex: 1 },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingBottom: 16 },
+  title: { fontSize: typography.sizes.largeTitle, fontWeight: '800' },
+  subtitle: { fontSize: typography.sizes.footnote, marginTop: 4 },
+  inviteBtn: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 9, borderRadius: borderRadius.full, borderWidth: 1 },
+  inviteBtnText: { fontSize: typography.sizes.footnote, fontWeight: '700' },
+  tabRow: { flexDirection: 'row', paddingHorizontal: 20, borderBottomWidth: 1 },
+  tab: { marginRight: 24, paddingBottom: 12, alignItems: 'center' },
+  tabText: { fontSize: typography.sizes.subhead },
+  tabUnderline: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 2, borderRadius: 1 },
+  alertBadge: { position: 'absolute', top: -4, right: -12, backgroundColor: colors.semantic.danger, borderRadius: 8, width: 16, height: 16, alignItems: 'center', justifyContent: 'center' },
+  alertBadgeText: { color: '#FFF', fontSize: 9, fontWeight: '800' },
+
+  // Athlete card
+  alertStripe: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 3, borderRadius: borderRadius.xl },
+  cardHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 12 },
+  avatar: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5 },
+  avatarText: { fontSize: typography.sizes.subhead, fontWeight: '700' },
+  athleteName: { fontSize: typography.sizes.headline, fontWeight: '700' },
+  athleteRole: { fontSize: typography.sizes.footnote, marginTop: 2 },
+  statusBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: borderRadius.full, marginBottom: 4 },
+  statusText: { fontSize: 10, fontWeight: '700', letterSpacing: 0.5 },
+  sessionTime: { fontSize: typography.sizes.caption2 },
+  divider: { height: 1, marginBottom: 12 },
+  metricRow: { flexDirection: 'row' },
+  metricChip: { flex: 1, alignItems: 'center' },
+  chipValue: { fontSize: typography.sizes.headline, fontWeight: '800' },
+  chipLabel: { fontSize: 9, fontWeight: '600', letterSpacing: 0.8, marginTop: 2 },
+
+  emptyTitle: { fontSize: typography.sizes.headline, fontWeight: '700', marginBottom: 8 },
+  emptyText: { fontSize: typography.sizes.subhead, textAlign: 'center', lineHeight: 22 },
+  inviteIconBox: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  inviteCardTitle: { fontSize: typography.sizes.subhead, fontWeight: '700', marginBottom: 4 },
+  inviteCardText: { fontSize: typography.sizes.footnote, lineHeight: 18 },
 });

@@ -20,9 +20,25 @@ export interface Alert {
 export interface StrideData {
   id: string;
   strideNumber: number;
-  leftStance: number;
-  rightStance: number;
-  asymmetry: number;
+  timestamp: number;
+  
+  // Knee metrics
+  kneeFlexion: number;
+  kneeValgus: number;
+  kneeImpactShock: number;
+  cadence: number;
+  strideVariability: number;
+  
+  // Vest metrics
+  forwardLean: number;
+  lateralTilt: number;
+  verticalBounce: number;
+  trunkSwayRate: number;
+  leanVariability: number;
+
+  // ML / Computed
+  fatigueScore: number;
+  gsiScore: number;
 }
 
 export const mockAthletes: Athlete[] = [
@@ -42,20 +58,33 @@ export const mockAlerts: Alert[] = [
 // Generate 50 mock strides
 export const generateMockStrides = (): StrideData[] => {
   const strides: StrideData[] = [];
-  let currentAsymmetry = 5;
+  let currentFatigue = 0.1;
+  let currentGsi = 0.98;
+  const startTime = Date.now() - 50 * 1000; // 50 seconds ago
+
   for (let i = 1; i <= 50; i++) {
-    // Add some drift to asymmetry
-    if (i > 30) currentAsymmetry += Math.random() * 2;
-    
-    const leftStance = 250 + Math.random() * 20;
-    const rightStance = 250 + Math.random() * 20 + (currentAsymmetry > 10 ? currentAsymmetry * 5 : 0);
+    if (i > 30) currentFatigue += Math.random() * 0.02;
+    if (currentFatigue > 0.5) currentGsi -= Math.random() * 0.01;
     
     strides.push({
       id: `s${i}`,
       strideNumber: i,
-      leftStance: Math.round(leftStance),
-      rightStance: Math.round(rightStance),
-      asymmetry: Math.round(Math.abs(leftStance - rightStance) / ((leftStance + rightStance) / 2) * 100),
+      timestamp: startTime + i * 1000,
+      
+      kneeFlexion: 162 - currentFatigue * 15 + (Math.random() * 4 - 2),
+      kneeValgus: currentFatigue * 8 + (Math.random() * 2),
+      kneeImpactShock: 3.5 + currentFatigue * 2 + Math.random(),
+      cadence: 170 - currentFatigue * 10,
+      strideVariability: 0.02 + currentFatigue * 0.05,
+      
+      forwardLean: 5 + currentFatigue * 12 + Math.random() * 2,
+      lateralTilt: 2 + currentFatigue * 5 + Math.random(),
+      verticalBounce: 0.8 + currentFatigue * 0.4,
+      trunkSwayRate: 15 + currentFatigue * 30,
+      leanVariability: 1.5 + currentFatigue * 3,
+      
+      fatigueScore: Math.min(1.0, currentFatigue),
+      gsiScore: Math.max(0.6, currentGsi),
     });
   }
   return strides.reverse(); // Most recent first

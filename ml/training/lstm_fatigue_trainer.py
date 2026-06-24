@@ -1,14 +1,26 @@
 """
 lstm_fatigue_trainer.py
 =======================
-LSTM-based fatigue progression detector for the AI-Powered Smart Insole system.
+LSTM-based fatigue progression detector for the AI-Powered Wearable Gait System.
+
+Scope (post FSR removal)
+------------------------
+The system now uses two IMU-only ESP32-C3 devices:
+  Device 1 — Knee Module  (MPU-6050 at knee)
+  Device 2 — Chest Vest   (MPU-6050 on upper chest)
+
+The LSTM input is a 10-feature vector combining knee and chest vest signals.
+Features 1–5 are derived from DUO-GAIT knee-equivalent columns.
+Features 6–10 are SYNTHETICALLY DERIVED from DUO-GAIT fatigue session data
+as approximations for pretraining. They will be replaced with real vest
+hardware data during the fine-tuning phase.
 
 Pipeline overview
 -----------------
 1. Download DUO-GAIT dataset via kagglehub
 2. Load and clean per-subject CSV files
-3. Extract 8 biomechanical features per stride
-4. Slide overlapping 30-stride windows to build (N, 30, 8) tensors
+3. Extract 10 biomechanical features per stride (5 knee + 5 synthetic vest)
+4. Slide overlapping 30-stride windows to build (N, 30, 10) tensors
 5. Subject-level train / val / test split (70 / 15 / 15)
 6. Fit StandardScaler on training windows; persist to tflite_export/scaler.pkl
 7. Build and train LSTM with early stopping
@@ -22,10 +34,10 @@ Targets
 
 Output artefacts
 ----------------
-  ml/checkpoints/lstm_best.keras      — best Keras model
+  ml/checkpoints/lstm_best.keras       — best Keras model
   ml/tflite_export/lstm_fatigue.tflite — INT8 TFLite model
-  ml/tflite_export/scaler.pkl         — fitted StandardScaler
-  ml/training/plots/                  — diagnostic PNGs
+  ml/tflite_export/scaler.pkl          — fitted StandardScaler
+  ml/training/plots/                   — diagnostic PNGs
 
 Usage (Google Colab)
 --------------------
@@ -74,8 +86,32 @@ from sklearn.metrics import (
 CONFIG = {
     # Windowing
     "window_size": 30,          # strides per LSTM input sequence
-    "n_features": 8,            # biomechanical features per stride
+    "n_features": 10,           # biomechanical features per stride (5 knee + 5 vest)
     "window_step": 1,           # overlapping windows (stride=1)
+
+    # Feature names (in column order) — must match BLEService.ts and firmware exactly
+    "feature_names": [
+        # ── Knee IMU features (from INSOLE_KNEE BLE packet) ──────────────────────
+        "knee_flexion_deg",       # Madgwick pitch at heel strike (degrees)
+        "knee_valgus_deg",        # Madgwick roll at heel strike (degrees)
+        "knee_impact_shock_g",    # Peak accel magnitude at heel strike (g)
+        "cadence_spm",            # Strides per minute
+        "stride_variability",     # Rolling std of stride intervals (seconds)
+        # ── Chest vest IMU features (from INSOLE_VEST BLE packet) ─────────────
+        "forward_lean_deg",       # Trunk forward lean (degrees, positive = forward)
+        "lateral_tilt_deg",       # Lateral tilt magnitude (degrees, always >= 0)
+        "vertical_bounce_g",      # Peak-to-peak accel-Z over last 10 samples (g)
+        "trunk_sway_rate_dps",    # Gyro-Y magnitude, lateral angular velocity (deg/s)
+        "lean_variability",       # Std of forward lean over last 20 samples (degrees)
+    ],
+
+    # Data provenance note
+    "data_note": (
+        "Features 6-10 (forward_lean_deg, lateral_tilt_deg, vertical_bounce_g, "
+        "trunk_sway_rate_dps, lean_variability) are synthetically derived from "
+        "DUO-GAIT stride timing and asymmetry columns for pretraining only. "
+        "Replace with real vest hardware data for fine-tuning."
+    ),
 
     # Architecture (matches AGENTS.md spec exactly)
     "lstm_units_1": 64,
@@ -246,18 +282,64 @@ def load_all_subjects(dataset_root: pathlib.Path) -> list[dict]:
 # ==============================================================
 
 def extract_features(left: pd.DataFrame, right: pd.DataFrame) -> np.ndarray:
-    """Compute 8 biomechanical features for each aligned stride.
+    """Compute 10 biomechanical features for each aligned stride.
 
-    Features
-    --------
-    0. cadence          (spm)  = 60 / stride_times  [left]
-    1. stance_time      (s)    = stance_times        [left]
-    2. swing_time       (s)    = swing_times         [left]
-    3. stance_ratio            = stance_ratios       [left]
-    4. stride_length    (m)    = stride_lengths      [left]
-    5. clearance_min    (m)    = clearances_min      [left]
-    6. lr_stance_asymmetry     = |left.stance_ratios  - right.stance_ratios|
-    7. lr_stride_asymmetry     = |left.stride_lengths - right.stride_lengths|
+    The 10 features match the INSOLE_KNEE + INSOLE_VEST BLE packet schema
+    used in production firmware. They are mapped as follows from DUO-GAIT:
+
+    ── Knee IMU features (proxied from DUO-GAIT gait columns) ─────────────────
+    Feature 0 — knee_flexion_deg
+        Proxy: stride_lengths normalised to 120–175° range.
+        Biomechanical rationale: longer stride → greater knee flexion angle.
+        Normalisation: value = 120 + (stride_lengths / max_stride) * 55
+
+    Feature 1 — knee_valgus_deg
+        Proxy: lr_stance_asymmetry * 8
+        Biomechanical rationale: stance asymmetry is a surrogate for the
+        unequal knee loading that accompanies valgus collapse.
+        Range: ~0–15°
+
+    Feature 2 — knee_impact_shock_g
+        Proxy: 1 / clearances_min, normalised to 2–8g range.
+        Biomechanical rationale: lower foot clearance → harder, more vertical
+        heel strike → higher impact shock.
+
+    Feature 3 — cadence_spm
+        Direct: 60 / stride_times [left foot]
+
+    Feature 4 — stride_variability
+        Direct: rolling std of stride_times over a 5-stride window.
+
+    ── Chest vest IMU features (SYNTHETIC — derived from fatigue progression) ─
+    These features do NOT exist in DUO-GAIT and are modelled from known
+    physiological relationships between fatigue and trunk kinematics.
+    fatigue_proxy = stride position within the session (0.0 at start → 1.0 at end).
+
+    Feature 5 — forward_lean_deg
+        7 + (fatigue_proxy * 4) + N(0, 0.5)
+        Fresh elite runners: ~5–10°; fatigued: up to ~15°
+
+    Feature 6 — lateral_tilt_deg
+        lr_stride_asymmetry * 15 + N(0, 0.3)
+        Lateral stride asymmetry is a direct proxy for lateral trunk tilt.
+
+    Feature 7 — vertical_bounce_g
+        0.8 + (fatigue_proxy * 0.3) + N(0, 0.05)
+        Vertical bounce increases slightly as runners lose form.
+
+    Feature 8 — trunk_sway_rate_dps
+        15 + (fatigue_proxy * 8) + N(0, 1.5)
+        Lateral angular velocity increases progressively with fatigue.
+
+    Feature 9 — lean_variability
+        0.8 + (fatigue_proxy * 1.2) + N(0, 0.1)
+        Stride-to-stride consistency of forward lean degrades with fatigue.
+
+    ── IMPORTANT ───────────────────────────────────────────────────────────────
+    Features 5–9 are SYNTHETIC APPROXIMATIONS for DUO-GAIT pretraining only.
+    During fine-tuning, replace columns 5–9 with real INSOLE_VEST BLE data
+    recorded during actual training sessions. See CONFIG['data_note'].
+    ── ─────────────────────────────────────────────────────────────────────────
 
     Parameters
     ----------
@@ -266,22 +348,108 @@ def extract_features(left: pd.DataFrame, right: pd.DataFrame) -> np.ndarray:
 
     Returns
     -------
-    np.ndarray  shape (n_strides, 8)
+    np.ndarray  shape (n_strides, 10)
     """
-    # Guard against division by zero in cadence computation
-    stride_times = left["stride_times"].replace(0, np.nan)
-    cadence = (60.0 / stride_times).fillna(0.0)
+    n = len(left)
+    rng = np.random.default_rng(CONFIG["seed"])  # reproducible noise
 
+    # ── Guard: division by zero ────────────────────────────────────────────
+    stride_times = left["stride_times"].replace(0, np.nan)
+
+    # ── Feature 3: cadence (spm) ──────────────────────────────────────────
+    cadence = (60.0 / stride_times).fillna(0.0).values  # (n,)
+
+    # ── Feature 4: stride variability — rolling std, window=5 ────────────
+    stride_var = (
+        pd.Series(stride_times.values)
+        .rolling(window=5, min_periods=2)
+        .std()
+        .fillna(0.0)
+        .values
+    )
+
+    # ── Feature 0: knee_flexion_deg (proxy from stride_lengths) ──────────
+    sl = left["stride_lengths"].values.astype(np.float32)
+    sl_max = np.nanmax(sl) if np.nanmax(sl) > 0 else 1.0
+    knee_flexion = 120.0 + (sl / sl_max) * 55.0  # normalise to 120–175° range
+
+    # ── Feature 1: knee_valgus_deg (proxy from stance asymmetry) ─────────
+    lr_stance_asym = np.abs(
+        left["stance_ratios"].values - right["stance_ratios"].values
+    ).astype(np.float32)
+    knee_valgus = lr_stance_asym * 8.0  # scale asymmetry to ~0–15° valgus range
+
+    # ── Feature 2: knee_impact_shock_g (proxy from foot clearance) ───────
+    cl = left["clearances_min"].replace(0, np.nan).values.astype(np.float32)
+    # Lower clearance → higher impact. Normalise 1/clearance to 2–8g.
+    inv_cl = np.where(np.isfinite(cl) & (cl > 0), 1.0 / cl, np.nan)
+    inv_min = np.nanmin(inv_cl) if not np.all(np.isnan(inv_cl)) else 0
+    inv_max = np.nanmax(inv_cl) if not np.all(np.isnan(inv_cl)) else 1
+    inv_range = inv_max - inv_min if inv_max > inv_min else 1.0
+    knee_shock = 2.0 + ((inv_cl - inv_min) / inv_range) * 6.0  # [2, 8] g
+    knee_shock = np.where(np.isfinite(knee_shock), knee_shock, 4.5)  # fallback
+
+    # ── Fatigue proxy: normalised position within session ────────────────
+    # Strides near end of the DUO-GAIT recording → higher fatigue proxy
+    fatigue_proxy = np.linspace(0.0, 1.0, n, dtype=np.float32)
+
+    # ── Feature 5: forward_lean_deg (synthetic) ───────────────────────────
+    forward_lean = (
+        7.0
+        + fatigue_proxy * 4.0
+        + rng.normal(0, 0.5, n).astype(np.float32)
+    )
+
+    # ── Feature 6: lateral_tilt_deg (synthetic, from L/R stride asymmetry) ─
+    lr_stride_asym = np.abs(
+        left["stride_lengths"].values - right["stride_lengths"].values
+    ).astype(np.float32)
+    lateral_tilt = (
+        lr_stride_asym * 15.0
+        + rng.normal(0, 0.3, n).astype(np.float32)
+    )
+    lateral_tilt = np.clip(lateral_tilt, 0, None)  # always >= 0
+
+    # ── Feature 7: vertical_bounce_g (synthetic) ──────────────────────────
+    vertical_bounce = (
+        0.8
+        + fatigue_proxy * 0.3
+        + rng.normal(0, 0.05, n).astype(np.float32)
+    )
+
+    # ── Feature 8: trunk_sway_rate_dps (synthetic) ───────────────────────
+    trunk_sway = (
+        15.0
+        + fatigue_proxy * 8.0
+        + rng.normal(0, 1.5, n).astype(np.float32)
+    )
+
+    # ── Feature 9: lean_variability (synthetic) ───────────────────────────
+    lean_var = (
+        0.8
+        + fatigue_proxy * 1.2
+        + rng.normal(0, 0.1, n).astype(np.float32)
+    )
+
+    # ── Stack all 10 features ─────────────────────────────────────────────
     features = np.column_stack([
-        cadence.values,                                                      # 0
-        left["stance_times"].values,                                          # 1
-        left["swing_times"].values,                                           # 2
-        left["stance_ratios"].values,                                         # 3
-        left["stride_lengths"].values,                                        # 4
-        left["clearances_min"].values,                                        # 5
-        np.abs(left["stance_ratios"].values  - right["stance_ratios"].values),  # 6
-        np.abs(left["stride_lengths"].values - right["stride_lengths"].values), # 7
+        knee_flexion.astype(np.float32),   # 0  knee_flexion_deg
+        knee_valgus.astype(np.float32),    # 1  knee_valgus_deg
+        knee_shock.astype(np.float32),     # 2  knee_impact_shock_g
+        cadence.astype(np.float32),        # 3  cadence_spm
+        stride_var.astype(np.float32),     # 4  stride_variability
+        forward_lean,                      # 5  forward_lean_deg      (synthetic)
+        lateral_tilt,                      # 6  lateral_tilt_deg      (synthetic)
+        vertical_bounce,                   # 7  vertical_bounce_g     (synthetic)
+        trunk_sway,                        # 8  trunk_sway_rate_dps   (synthetic)
+        lean_var,                          # 9  lean_variability       (synthetic)
     ])
+
+    # ── Shape assertion ───────────────────────────────────────────────────
+    assert features.shape == (n, 10), (
+        f"extract_features: expected shape ({n}, 10), got {features.shape}"
+    )
+
     return features.astype(np.float32)
 
 
@@ -457,7 +625,7 @@ def fit_and_apply_scaler(
 
     Parameters
     ----------
-    X_train, X_val, X_test : np.ndarray  shape (N, 30, 8)
+    X_train, X_val, X_test : np.ndarray  shape (N, 30, 10)
     scaler_path            : str          path to persist scaler.pkl
 
     Returns
@@ -485,11 +653,11 @@ def fit_and_apply_scaler(
 # ==============================================================
 
 def build_model() -> keras.Model:
-    """Construct the LSTM fatigue detector as specified in AGENTS.md.
+    """Construct the LSTM fatigue detector.
 
     Architecture
     ------------
-    Input  : (30, 8)  — window_size × n_features
+    Input  : (30, 10)  — window_size × n_features (5 knee + 5 vest)
     LSTM 1 : 64 units, return_sequences=True,  dropout=0.3, recurrent_dropout=0.1
     LSTM 2 : 32 units, return_sequences=False, dropout=0.3, recurrent_dropout=0.1
     Dense  : 32 units, ReLU
@@ -651,7 +819,7 @@ def evaluate_model(
     Parameters
     ----------
     model    : keras.Model  trained model
-    X_test   : np.ndarray  shape (N, 30, 8)
+    X_test   : np.ndarray  shape (N, 30, 10)
     y_test   : np.ndarray  shape (N,)
     history  : keras.callbacks.History
     plots_dir: str  directory to save PNGs
@@ -819,10 +987,12 @@ def main() -> None:
     tf.random.set_seed(CONFIG["seed"])
     np.random.seed(CONFIG["seed"])
 
-    print("=" * 60)
+    print("="*60)
     print("  LSTM Fatigue Detector — Training Pipeline")
-    print("  Smart Insole / Gait Asymmetry Detection System")
-    print("=" * 60)
+    print("  Smart Wearable / Knee + Chest Vest IMU System")
+    print(f"  Features: {CONFIG['n_features']} ({len(CONFIG['feature_names'])} named)")
+    print("  Note: vest features 6-10 are synthetic (DUO-GAIT pretraining)")
+    print("="*60)
 
     # ── Step 1: Download ────────────────────────────────────────
     dataset_root = download_dataset()
@@ -848,6 +1018,11 @@ def main() -> None:
     X_test,  y_test  = concat_split(test_recs)
 
     print(f"\n    Tensor shapes → train: {X_train.shape}, val: {X_val.shape}, test: {X_test.shape}")
+    # Assert all shapes have 10 features
+    assert X_train.shape[2] == CONFIG["n_features"], (
+        f"Expected {CONFIG['n_features']} features, got {X_train.shape[2]}. "
+        "Check CONFIG['n_features'] and extract_features()."
+    )
 
     # ── Step 5: Normalisation ───────────────────────────────────
     X_train_s, X_val_s, X_test_s = fit_and_apply_scaler(

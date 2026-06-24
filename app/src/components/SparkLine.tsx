@@ -1,80 +1,67 @@
 import React from 'react';
-import Svg, { Polyline, Polygon, Circle, G } from 'react-native-svg';
-import { theme } from '../theme';
-import { usePulseAnimation } from '../utils/animations';
-import { Animated } from 'react-native';
+import { View, Animated } from 'react-native';
+import Svg, { Polyline, Polygon, Circle } from 'react-native-svg';
+import { usePulse } from '../utils/animations';
 
 interface SparkLineProps {
   data: number[];
-  color?: string;
-  width?: number;
-  height?: number;
-  showArea?: boolean;
-  showDot?: boolean;
+  color: string;
+  width: number;
+  height: number;
+  filled?: boolean;
+  lastDot?: boolean;
 }
 
-function normalize(data: number[], height: number): { x: number; y: number }[] {
-  if (data.length === 0) return [];
+const AnimatedCircle = Animated.createAnimatedComponent(Circle);
+
+export const SparkLine: React.FC<SparkLineProps> = ({ data, color, width, height, filled = false, lastDot = false }) => {
+  const pulseAnim = usePulse(0.4, 1, 1500);
+
+  if (!data || data.length === 0) {
+    return <View style={{ width, height }} />;
+  }
+
   const min = Math.min(...data);
   const max = Math.max(...data);
   const range = max - min || 1;
-  const step = data.length > 1 ? 100 / (data.length - 1) : 50;
 
-  return data.map((v, i) => ({
-    x: i * step,
-    y: height - ((v - min) / range) * (height - 8) - 4,
-  }));
-}
+  const points = data.map((val, i) => {
+    const x = (i / (data.length - 1)) * width;
+    const y = height - ((val - min) / range) * height;
+    return `${x},${y}`;
+  }).join(' ');
 
-export const SparkLine: React.FC<SparkLineProps> = ({
-  data,
-  color = theme.colors.brand.primary,
-  width = 80,
-  height = 32,
-  showArea = false,
-  showDot = false,
-}) => {
-  const pulseOpacity = usePulseAnimation(0.4, 1.0, 900);
-  const points = normalize(data, height);
-  if (points.length === 0) return null;
+  const lastVal = data[data.length - 1];
+  const lastX = width;
+  const lastY = height - ((lastVal - min) / range) * height;
 
-  const polylinePoints = points.map(p => `${(p.x / 100) * width},${p.y}`).join(' ');
-
-  const polygonPoints = showArea
-    ? `0,${height} ${polylinePoints} ${width},${height}`
-    : '';
-
-  const lastPoint = points[points.length - 1];
-  const lastX = (lastPoint.x / 100) * width;
-  const lastY = lastPoint.y;
+  const polygonPoints = `${0},${height} ${points} ${width},${height}`;
 
   return (
-    <Svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
-      <G>
-        {showArea && (
+    <View style={{ width, height }}>
+      <Svg width={width} height={height}>
+        {filled && (
           <Polygon
             points={polygonPoints}
-            fill={color + '20'}
-            stroke="none"
+            fill={color + '25'}
           />
         )}
         <Polyline
-          points={polylinePoints}
+          points={points}
           fill="none"
           stroke={color}
           strokeWidth={1.5}
-          strokeLinejoin="round"
-          strokeLinecap="round"
         />
-        {showDot && (
-          <Circle
+        {lastDot && (
+          <AnimatedCircle
             cx={lastX}
             cy={lastY}
             r={3}
             fill={color}
+            opacity={pulseAnim}
           />
         )}
-      </G>
-    </Svg>
+      </Svg>
+    </View>
   );
 };

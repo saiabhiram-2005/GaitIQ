@@ -1,132 +1,114 @@
 import React, { useEffect, useRef } from 'react';
-import { View, Text, Animated, StyleSheet } from 'react-native';
-import { theme } from '../theme';
-import { useSlideIn } from '../utils/animations';
+import { View, Text, Animated, StyleSheet, ViewStyle } from 'react-native';
+import { Feather } from '@expo/vector-icons';
+import { GlassCard } from './GlassCard';
+import { SparkLine } from './SparkLine';
+import { colors, typography } from '../theme';
+import { useTheme } from '../theme/ThemeContext';
 
 interface MetricCardProps {
-  title: string;
+  label: string;
   value: string | number;
   unit?: string;
+  trend?: 'up' | 'down' | 'flat';
+  trendGood?: 'up' | 'down';  // which direction means "good"
+  color?: string;
+  sparkData?: number[];
+  style?: ViewStyle;
   subtitle?: string;
-  trend?: 'up' | 'down' | 'neutral';
-  accentColor?: string;
-  size?: 'sm' | 'md' | 'lg';
-  index?: number;
 }
 
-export const MetricCard: React.FC<MetricCardProps> = ({
-  title,
+export const MetricCard = ({
+  label,
   value,
   unit,
-  subtitle,
   trend,
-  accentColor = theme.colors.brand.primary,
-  size = 'md',
-  index = 0,
-}) => {
-  const slideStyle = useSlideIn('bottom', index * 50);
+  trendGood = 'up',
+  color,
+  sparkData,
+  style,
+  subtitle,
+}: MetricCardProps) => {
+  const { textPrimary, textSecondary, textTertiary } = useTheme();
+  const metricColor = color ?? colors.brand.primary;
+  const mountAnim = useRef(new Animated.Value(0)).current;
 
-  const valueSize = size === 'sm'
-    ? theme.type.size.xxl
-    : size === 'lg'
-    ? theme.type.size.xxxl
-    : theme.type.size.xxl;
+  useEffect(() => {
+    Animated.timing(mountAnim, {
+      toValue: 1,
+      duration: 400,
+      useNativeDriver: true,
+    }).start();
+  }, []);
+
+  const trendIcon =
+    trend === 'up' ? 'trending-up' :
+    trend === 'down' ? 'trending-down' :
+    'minus';
 
   const trendColor =
-    trend === 'up'
-      ? theme.colors.semantic.success
-      : trend === 'down'
-      ? theme.colors.semantic.danger
-      : theme.colors.text.tertiary;
-
-  const trendArrow = trend === 'up' ? '↑' : trend === 'down' ? '↓' : '–';
+    trend === 'flat' ? colors.text.tertiary :
+    (trend === trendGood) ? colors.semantic.success :
+    colors.semantic.danger;
 
   return (
-    <Animated.View style={[styles.card, { borderColor: accentColor + '20' }, slideStyle]}>
-      {/* Accent top line */}
-      <View style={[styles.accentLine, { backgroundColor: accentColor }]} />
+    <Animated.View style={{ opacity: mountAnim, transform: [{ translateY: mountAnim.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }] }}>
+      <GlassCard style={style} padding={16} glowColor={metricColor + '00'}>
+        <View style={styles.header}>
+          <Text style={[styles.label, { color: textTertiary }]}>{label.toUpperCase()}</Text>
+          {trend && <Feather name={trendIcon} size={13} color={trendColor} />}
+        </View>
 
-      {/* Top row */}
-      <View style={styles.topRow}>
-        <Text style={styles.title}>{title}</Text>
-        {trend && (
-          <Text style={[styles.trend, { color: trendColor }]}>{trendArrow}</Text>
+        <View style={styles.valueRow}>
+          <Text style={[styles.value, { color: metricColor }]}>{value}</Text>
+          {unit && <Text style={[styles.unit, { color: textSecondary }]}>{unit}</Text>}
+        </View>
+
+        {subtitle && <Text style={[styles.subtitle, { color: textSecondary }]}>{subtitle}</Text>}
+
+        {sparkData && (
+          <View style={{ marginTop: 8 }}>
+            <SparkLine
+              data={sparkData}
+              color={metricColor}
+              width={100}
+              height={28}
+              filled
+            />
+          </View>
         )}
-      </View>
-
-      {/* Value row */}
-      <View style={styles.valueRow}>
-        <Text style={[styles.value, { fontSize: valueSize, color: accentColor }]}>
-          {typeof value === 'number'
-            ? value < 1 && value > 0
-              ? value.toFixed(2)
-              : value.toString()
-            : value}
-        </Text>
-        {unit ? <Text style={styles.unit}>{unit}</Text> : null}
-      </View>
-
-      {/* Subtitle */}
-      {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+      </GlassCard>
     </Animated.View>
   );
 };
 
 const styles = StyleSheet.create({
-  card: {
-    backgroundColor: theme.colors.bg.surface,
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: theme.space[4],
-    minWidth: 120,
-    overflow: 'hidden',
-    ...theme.shadow.md,
-  },
-  accentLine: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 2,
-    borderTopLeftRadius: 12,
-    borderTopRightRadius: 12,
-  },
-  topRow: {
+  header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: theme.space[2],
-    marginTop: theme.space[1],
+    marginBottom: 6,
   },
-  title: {
-    fontSize: theme.type.size.micro,
-    fontWeight: theme.type.weight.black,
-    color: theme.colors.text.tertiary,
-    letterSpacing: theme.type.tracking.widest,
-  },
-  trend: {
-    fontSize: theme.type.size.sm,
-    fontWeight: theme.type.weight.bold,
+  label: {
+    fontSize: typography.sizes.caption2,
+    fontWeight: '600',
+    letterSpacing: 1,
   },
   valueRow: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: 4,
+    alignItems: 'baseline',
   },
   value: {
-    fontWeight: theme.type.weight.black,
-    lineHeight: undefined,
+    fontSize: typography.sizes.title1,
+    fontWeight: '800',
   },
   unit: {
-    fontSize: theme.type.size.sm,
-    fontWeight: theme.type.weight.medium,
-    color: theme.colors.text.secondary,
-    marginBottom: 6,
+    fontSize: typography.sizes.footnote,
+    fontWeight: '500',
+    marginLeft: 4,
   },
   subtitle: {
-    fontSize: theme.type.size.xs,
-    color: theme.colors.text.tertiary,
-    marginTop: theme.space[1],
-    letterSpacing: theme.type.tracking.wide,
+    fontSize: typography.sizes.caption1,
+    marginTop: 4,
   },
 });

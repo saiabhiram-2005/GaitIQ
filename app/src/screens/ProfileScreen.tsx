@@ -1,364 +1,198 @@
-import React, { useState } from 'react';
+import React, { useRef, useEffect } from 'react';
 import {
-  View,
-  Text,
-  ScrollView,
-  StyleSheet,
-  Switch,
-  Pressable,
+  View, Text, ScrollView, StatusBar, TouchableOpacity,
+  StyleSheet, Animated, Switch, Alert,
 } from 'react-native';
-import { useDeviceStore } from '../store/useDeviceStore';
-import { DeviceStatusCard } from '../components/DeviceStatusCard';
-import { SectionHeader } from '../components/SectionHeader';
-import { theme } from '../theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Feather } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useNavigation } from '@react-navigation/native';
+import { colors, typography, borderRadius } from '../theme';
+import { useTheme } from '../theme/ThemeContext';
+import { GlassCard } from '../components/GlassCard';
+import { useAuthStore } from '../store/useAuthStore';
 
-const THRESHOLDS = [
-  { key: 'fatigue_amber', label: 'Fatigue Amber Alert', value: 0.70, min: 0.5, max: 0.9, step: 0.05 },
-  { key: 'fatigue_red', label: 'Fatigue Red Alert', value: 0.85, min: 0.7, max: 1.0, step: 0.05 },
-  { key: 'gsi_floor', label: 'GSI Alert Threshold', value: 0.85, min: 0.7, max: 1.0, step: 0.05 },
-  { key: 'loading_rate', label: 'Heel Loading Rate (BW/s)', value: 70, min: 40, max: 100, step: 5 },
-];
-
-const SETTINGS = [
-  { key: 'push_alerts', label: 'Push Alerts to Coach', defaultValue: true },
-  { key: 'haptic', label: 'Haptic Feedback', defaultValue: true },
-  { key: 'auto_record', label: 'Auto-Record on Connect', defaultValue: false },
-  { key: 'dark_mode', label: 'Dark Mode (Always On)', defaultValue: true },
-];
-
-interface ThresholdRowProps {
+interface SettingsRowProps {
+  icon: keyof typeof Feather.glyphMap;
+  iconColor: string;
   label: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
+  value?: string;
+  onPress?: () => void;
+  children?: React.ReactNode;
+  isLast?: boolean;
 }
 
-// Simple custom slider using pressable steps
-const ThresholdRow: React.FC<ThresholdRowProps> = ({ label, value, min, max, step }) => {
-  const [current, setCurrent] = useState(value);
-  const pct = ((current - min) / (max - min)) * 100;
+const SettingsRow = ({ icon, iconColor, label, value, onPress, children, isLast }: SettingsRowProps) => {
+  const { textPrimary, textSecondary, textTertiary, bgSeparator } = useTheme();
+  const scale = useRef(new Animated.Value(1)).current;
 
-  const decrement = () => {
-    if (current > min) setCurrent(parseFloat((current - step).toFixed(2)));
-  };
-  const increment = () => {
-    if (current < max) setCurrent(parseFloat((current + step).toFixed(2)));
-  };
+  const onPressIn = () => onPress && Animated.spring(scale, { toValue: 0.98, useNativeDriver: true }).start();
+  const onPressOut = () => onPress && Animated.spring(scale, { toValue: 1, useNativeDriver: true }).start();
 
   return (
-    <View style={styles.thresholdRow}>
-      <View style={styles.thresholdLabelRow}>
-        <Text style={styles.thresholdLabel}>{label}</Text>
-        <Text style={styles.thresholdValue}>{current}</Text>
-      </View>
-      <View style={styles.sliderRow}>
-        <Pressable onPress={decrement} android_ripple={null} style={styles.sliderBtn}>
-          <Text style={styles.sliderBtnText}>−</Text>
-        </Pressable>
-        <View style={styles.sliderTrack}>
-          <View style={[styles.sliderFill, { width: `${pct}%` }]} />
-          <View style={[styles.sliderThumb, { left: `${pct}%` as any }]} />
+    <Animated.View style={{ transform: [{ scale }] }}>
+      <TouchableOpacity
+        onPress={onPress}
+        onPressIn={onPressIn}
+        onPressOut={onPressOut}
+        activeOpacity={onPress ? 0.7 : 1}
+        style={[styles.row, !isLast && { borderBottomWidth: 1, borderBottomColor: bgSeparator }]}
+      >
+        <View style={[styles.iconBox, { backgroundColor: iconColor + '20' }]}>
+          <Feather name={icon} size={16} color={iconColor} />
         </View>
-        <Pressable onPress={increment} android_ripple={null} style={styles.sliderBtn}>
-          <Text style={styles.sliderBtnText}>+</Text>
-        </Pressable>
-      </View>
-      <View style={styles.sliderRangeRow}>
-        <Text style={styles.sliderRangeText}>{min}</Text>
-        <Text style={styles.sliderRangeText}>{max}</Text>
-      </View>
+        <Text style={[styles.rowLabel, { color: textPrimary }]}>{label}</Text>
+        <View style={{ flex: 1, alignItems: 'flex-end', flexDirection: 'row', justifyContent: 'flex-end', gap: 8 }}>
+          {children}
+          {value && <Text style={[styles.rowValue, { color: textSecondary }]}>{value}</Text>}
+          {onPress && <Feather name="chevron-right" size={16} color={textTertiary} />}
+        </View>
+      </TouchableOpacity>
+    </Animated.View>
+  );
+};
+
+export const ProfileScreen = () => {
+  const insets = useSafeAreaInsets();
+  const navigation = useNavigation<any>();
+  const { bgBase, textPrimary, textSecondary, textTertiary, bgSeparator, isDark, toggleColorMode } = useTheme();
+  const { user, signOut } = useAuthStore();
+  const headerFade = useRef(new Animated.Value(0)).current;
+
+  // Derive initials and display name from Supabase user metadata
+  const fullName = (user?.user_metadata?.full_name as string) ?? 'Athlete';
+  const initials = fullName.split(' ').map((n: string) => n[0]).slice(0, 2).join('').toUpperCase();
+
+  useEffect(() => {
+    Animated.timing(headerFade, { toValue: 1, duration: 700, useNativeDriver: true }).start();
+  }, []);
+
+  return (
+    <View style={[styles.container, { backgroundColor: bgBase }]}>
+      <StatusBar barStyle="light-content" />
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: insets.bottom + 100 }}>
+
+        {/* ── Profile Hero ── */}
+        <LinearGradient
+          colors={['rgba(255,122,26,0.08)', 'transparent']}
+          style={[styles.heroBg, { paddingTop: insets.top + 16 }]}
+        >
+          <Animated.View style={[styles.heroContent, { opacity: headerFade }]}>
+            {/* Avatar with orange ring */}
+            <View style={styles.avatarWrapper}>
+              <LinearGradient
+                colors={[colors.brand.primary, colors.brand.secondary]}
+                style={styles.avatarRing}
+              >
+                <View style={[styles.avatarInner, { backgroundColor: bgBase }]}>
+                  <Text style={styles.avatarText}>{initials}</Text>
+                </View>
+              </LinearGradient>
+              <View style={[styles.onlineDot, { backgroundColor: colors.semantic.success, borderColor: bgBase }]} />
+            </View>
+
+            <Text style={[styles.name, { color: textPrimary }]}>{fullName}</Text>
+            <Text style={[styles.role, { color: textSecondary }]}>
+              {(user?.user_metadata?.role as string) === 'coach' ? 'Coach' : 'Athlete'} · Distance Running
+            </Text>
+
+            {/* Stats row */}
+            <View style={styles.statsRow}>
+              {[
+                { value: '24', label: 'Sessions' },
+                { value: '0.94', label: 'Avg GSI' },
+                { value: '142', label: 'km Total' },
+                { value: '91', label: 'Best Score' },
+              ].map((stat, i) => (
+                <React.Fragment key={i}>
+                  {i > 0 && <View style={[styles.statDivider, { backgroundColor: bgSeparator }]} />}
+                  <View style={styles.statItem}>
+                    <Text style={[styles.statValue, { color: textPrimary }]}>{stat.value}</Text>
+                    <Text style={[styles.statLabel, { color: textTertiary }]}>{stat.label}</Text>
+                  </View>
+                </React.Fragment>
+              ))}
+            </View>
+          </Animated.View>
+        </LinearGradient>
+
+        <View style={{ paddingHorizontal: 16, marginTop: 8 }}>
+
+          {/* ── Activity Section ── */}
+          <Text style={[styles.sectionLabel, { color: textTertiary }]}>ACTIVITY</Text>
+          <GlassCard style={{ marginBottom: 24 }} noPadding>
+            <SettingsRow icon="award" iconColor={colors.brand.primary} label="Personal Records" onPress={() => navigation.navigate('PersonalRecords')} />
+            <SettingsRow icon="bar-chart-2" iconColor={colors.chart.gsi} label="Full Session History" onPress={() => navigation.navigate('History')} isLast />
+          </GlassCard>
+
+          {/* ── Preferences ── */}
+          <Text style={[styles.sectionLabel, { color: textTertiary }]}>PREFERENCES</Text>
+          <GlassCard style={{ marginBottom: 24 }} noPadding>
+            <SettingsRow
+              icon={isDark ? 'moon' : 'sun'}
+              iconColor={colors.semantic.warning}
+              label="Dark Mode"
+            >
+              <Switch
+                value={isDark}
+                onValueChange={toggleColorMode}
+                trackColor={{ true: colors.brand.primary, false: 'rgba(255,255,255,0.2)' }}
+                thumbColor="#FFF"
+              />
+            </SettingsRow>
+            <SettingsRow icon="bell" iconColor={colors.brand.teal} label="Alert Notifications">
+              <Switch value={true} trackColor={{ true: colors.brand.primary, false: 'rgba(255,255,255,0.2)' }} thumbColor="#FFF" />
+            </SettingsRow>
+            <SettingsRow icon="headphones" iconColor={colors.brand.purple} label="Audio Cues">
+              <Switch value={false} trackColor={{ true: colors.brand.primary, false: 'rgba(255,255,255,0.2)' }} thumbColor="#FFF" />
+            </SettingsRow>
+            <SettingsRow icon="zap" iconColor={colors.semantic.warning} label="Haptic Feedback" isLast>
+              <Switch value={true} trackColor={{ true: colors.brand.primary, false: 'rgba(255,255,255,0.2)' }} thumbColor="#FFF" />
+            </SettingsRow>
+          </GlassCard>
+
+          {/* ── Device & Settings ── */}
+          <Text style={[styles.sectionLabel, { color: textTertiary }]}>DEVICES & SETTINGS</Text>
+          <GlassCard style={{ marginBottom: 24 }} noPadding>
+            <SettingsRow icon="cpu" iconColor={colors.brand.primary} label="Sensor Configuration" onPress={() => navigation.navigate('Settings')} />
+            <SettingsRow icon="shield" iconColor={colors.chart.gsi} label="Privacy & Data" onPress={() => navigation.navigate('Privacy')} isLast />
+          </GlassCard>
+
+          {/* ── Account ── */}
+          <Text style={[styles.sectionLabel, { color: textTertiary }]}>ACCOUNT</Text>
+          <GlassCard style={{ marginBottom: 24 }} noPadding>
+            <SettingsRow icon="user" iconColor={colors.brand.teal} label="Edit Profile" onPress={() => navigation.navigate('EditProfile')} />
+            <SettingsRow icon="log-out" iconColor={colors.semantic.danger} label="Sign Out" onPress={signOut} isLast />
+          </GlassCard>
+
+          {/* App version */}
+          <Text style={[styles.version, { color: textTertiary }]}>GaitIQ v1.0.0 · Phase 1 MVP</Text>
+        </View>
+      </ScrollView>
     </View>
   );
 };
 
-export const ProfileScreen: React.FC = () => {
-  const { insoleConnected, kneeConnected, vestConnected, insoleBattery, kneeBattery, vestBattery } = useDeviceStore();
-  const [settingValues, setSettingValues] = useState<Record<string, boolean>>(
-    Object.fromEntries(SETTINGS.map(s => [s.key, s.defaultValue]))
-  );
-
-  const toggleSetting = (key: string) => {
-    setSettingValues(prev => ({ ...prev, [key]: !prev[key] }));
-  };
-
-  return (
-    <ScrollView
-      style={styles.scroll}
-      contentContainerStyle={styles.content}
-      showsVerticalScrollIndicator={false}
-    >
-      {/* ── Profile Header ── */}
-      <View style={styles.profileHeader}>
-        {/* Avatar */}
-        <View style={styles.avatarCircle}>
-          <Text style={styles.avatarInitials}>AR</Text>
-        </View>
-
-        {/* Name + sport */}
-        <Text style={styles.profileName}>Alex Runner</Text>
-        <Text style={styles.profileSport}>Track & Field · Varsity A</Text>
-
-        {/* Stats strip */}
-        <View style={styles.statsStrip}>
-          {[
-            { label: 'SESSIONS', value: '47' },
-            { label: 'DISTANCE', value: '312km' },
-            { label: 'BEST GSI', value: '0.98' },
-            { label: 'AVG RISK', value: '32%' },
-          ].map((stat, i) => (
-            <React.Fragment key={stat.label}>
-              <View style={styles.statItem}>
-                <Text style={styles.statValue}>{stat.value}</Text>
-                <Text style={styles.statLabel}>{stat.label}</Text>
-              </View>
-              {i < 3 && <View style={styles.statDivider} />}
-            </React.Fragment>
-          ))}
-        </View>
-      </View>
-
-      {/* Thin separator */}
-      <View style={styles.separator} />
-
-      {/* ── Connected Devices ── */}
-      <View style={styles.section}>
-        <SectionHeader title="Connected Devices" subtitle="BLE 5.0 devices" />
-        <DeviceStatusCard
-          name="Smart Insole"
-          icon="activity"
-          connected={insoleConnected}
-          battery={insoleBattery}
-          lastSync="just now"
-        />
-        <DeviceStatusCard
-          name="Knee Module"
-          icon="wind"
-          connected={kneeConnected}
-          battery={kneeBattery}
-          lastSync="just now"
-        />
-        <DeviceStatusCard
-          name="Smart Vest"
-          icon="heart"
-          connected={vestConnected}
-          battery={vestBattery}
-          lastSync="just now"
-        />
-      </View>
-
-      {/* ── Alert Thresholds ── */}
-      <View style={styles.section}>
-        <SectionHeader title="Alert Thresholds" subtitle="Tap +/− to adjust" />
-        {THRESHOLDS.map(({ key: thKey, ...tProps }) => (
-          <ThresholdRow key={thKey} {...tProps} />
-        ))}
-      </View>
-
-      {/* ── Preferences ── */}
-      <View style={styles.section}>
-        <SectionHeader title="Preferences" />
-        {SETTINGS.map((setting, i) => (
-          <View key={setting.key}>
-            <View style={styles.settingRow}>
-              <Text style={styles.settingLabel}>{setting.label}</Text>
-              <Switch
-                value={settingValues[setting.key]}
-                onValueChange={() => toggleSetting(setting.key)}
-                trackColor={{
-                  false: theme.colors.line.default,
-                  true: theme.colors.brand.primary + '60',
-                }}
-                thumbColor={
-                  settingValues[setting.key]
-                    ? theme.colors.brand.primary
-                    : theme.colors.text.tertiary
-                }
-                ios_backgroundColor={theme.colors.line.default}
-              />
-            </View>
-            {i < SETTINGS.length - 1 && <View style={styles.settingSeparator} />}
-          </View>
-        ))}
-      </View>
-    </ScrollView>
-  );
-};
-
 const styles = StyleSheet.create({
-  scroll: {
-    flex: 1,
-    backgroundColor: theme.colors.bg.base,
-  },
-  content: {
-    paddingBottom: 100,
-    paddingTop: 60,
-  },
-  profileHeader: {
-    alignItems: 'center',
-    paddingHorizontal: theme.space[5],
-    paddingBottom: theme.space[6],
-  },
-  avatarCircle: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    backgroundColor: theme.colors.bg.elevated,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: theme.space[4],
-    borderWidth: 1,
-    borderColor: theme.colors.line.emphasis,
-    ...theme.shadow.md,
-  },
-  avatarInitials: {
-    fontSize: theme.type.size.xl,
-    fontWeight: theme.type.weight.bold,
-    color: theme.colors.text.primary,
-  },
-  profileName: {
-    fontSize: theme.type.size.xxl,
-    fontWeight: theme.type.weight.bold,
-    color: theme.colors.text.primary,
-    letterSpacing: theme.type.tracking.tight,
-    marginBottom: theme.space[1],
-  },
-  profileSport: {
-    fontSize: theme.type.size.sm,
-    color: theme.colors.text.secondary,
-    marginBottom: theme.space[5],
-  },
-  statsStrip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: theme.colors.bg.surface,
-    borderWidth: 1,
-    borderColor: theme.colors.line.default,
-    borderRadius: 10,
-    paddingVertical: theme.space[4],
-    paddingHorizontal: theme.space[4],
-    width: '100%',
-  },
-  statItem: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  statValue: {
-    fontSize: theme.type.size.lg,
-    fontWeight: theme.type.weight.bold,
-    color: theme.colors.text.primary,
-    fontVariant: ['tabular-nums'],
-  },
-  statLabel: {
-    fontSize: theme.type.size.micro,
-    fontWeight: theme.type.weight.black,
-    color: theme.colors.text.tertiary,
-    letterSpacing: theme.type.tracking.widest,
-    marginTop: 2,
-  },
-  statDivider: {
-    width: 1,
-    height: 32,
-    backgroundColor: theme.colors.line.default,
-  },
-  separator: {
-    height: 1,
-    backgroundColor: theme.colors.line.subtle,
-    marginHorizontal: theme.space[5],
-    marginBottom: theme.space[6],
-  },
-  section: {
-    paddingHorizontal: theme.space[5],
-    marginBottom: theme.space[6],
-  },
-  thresholdRow: {
-    marginBottom: theme.space[5],
-  },
-  thresholdLabelRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: theme.space[3],
-  },
-  thresholdLabel: {
-    fontSize: theme.type.size.sm,
-    fontWeight: theme.type.weight.medium,
-    color: theme.colors.text.primary,
-  },
-  thresholdValue: {
-    fontSize: theme.type.size.sm,
-    fontWeight: theme.type.weight.bold,
-    color: theme.colors.text.accent,
-    fontVariant: ['tabular-nums'],
-  },
-  sliderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.space[3],
-  },
-  sliderBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: theme.colors.bg.elevated,
-    borderWidth: 1,
-    borderColor: theme.colors.line.emphasis,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  sliderBtnText: {
-    fontSize: theme.type.size.md,
-    fontWeight: theme.type.weight.bold,
-    color: theme.colors.text.primary,
-  },
-  sliderTrack: {
-    flex: 1,
-    height: 4,
-    backgroundColor: theme.colors.bg.elevated,
-    borderRadius: 2,
-    position: 'relative',
-    justifyContent: 'center',
-  },
-  sliderFill: {
-    position: 'absolute',
-    left: 0,
-    height: 4,
-    backgroundColor: theme.colors.brand.primary,
-    borderRadius: 2,
-  },
-  sliderThumb: {
-    position: 'absolute',
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: '#fff',
-    marginLeft: -10,
-    top: -8,
-    ...theme.shadow.md,
-  },
-  sliderRangeRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: theme.space[1],
-  },
-  sliderRangeText: {
-    fontSize: theme.type.size.micro,
-    color: theme.colors.text.tertiary,
-    fontVariant: ['tabular-nums'],
-  },
-  settingRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: theme.space[3],
-  },
-  settingLabel: {
-    fontSize: theme.type.size.sm,
-    color: theme.colors.text.primary,
-    fontWeight: theme.type.weight.medium,
-  },
-  settingSeparator: {
-    height: 1,
-    backgroundColor: theme.colors.line.subtle,
-  },
+  container: { flex: 1 },
+  heroBg: { paddingHorizontal: 20, paddingBottom: 24 },
+  heroContent: { alignItems: 'center' },
+  avatarWrapper: { marginBottom: 16, position: 'relative' },
+  avatarRing: { width: 88, height: 88, borderRadius: 44, alignItems: 'center', justifyContent: 'center' },
+  avatarInner: { width: 80, height: 80, borderRadius: 40, alignItems: 'center', justifyContent: 'center' },
+  avatarText: { fontSize: typography.sizes.title1, fontWeight: '800', color: colors.brand.primary },
+  onlineDot: { position: 'absolute', bottom: 2, right: 2, width: 16, height: 16, borderRadius: 8, borderWidth: 2 },
+  name: { fontSize: typography.sizes.title1, fontWeight: '800', marginBottom: 4 },
+  role: { fontSize: typography.sizes.subhead, marginBottom: 20 },
+  statsRow: { flexDirection: 'row', alignItems: 'center' },
+  statItem: { flex: 1, alignItems: 'center' },
+  statValue: { fontSize: typography.sizes.headline, fontWeight: '800' },
+  statLabel: { fontSize: 10, letterSpacing: 0.5, marginTop: 3 },
+  statDivider: { width: 1, height: 28, marginHorizontal: 4 },
+  sectionLabel: { fontSize: 10, fontWeight: '700', letterSpacing: 1.5, marginBottom: 10, marginTop: 4, marginLeft: 4 },
+  row: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 14 },
+  iconBox: { width: 32, height: 32, borderRadius: 8, alignItems: 'center', justifyContent: 'center', marginRight: 12 },
+  rowLabel: { fontSize: typography.sizes.subhead, fontWeight: '500', flex: 1 },
+  rowValue: { fontSize: typography.sizes.footnote },
+  version: { fontSize: 11, textAlign: 'center', marginBottom: 16 },
 });

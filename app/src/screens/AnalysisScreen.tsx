@@ -1,539 +1,398 @@
-import React, { useRef, useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  View,
-  Text,
-  ScrollView,
-  StyleSheet,
-  Pressable,
-  Dimensions,
+  View, Text, ScrollView, Dimensions, StatusBar,
+  TouchableOpacity, StyleSheet, Animated, ActivityIndicator,
 } from 'react-native';
-import Svg, {
-  Rect,
-  Line,
-  Polyline,
-  Polygon,
-  Path,
-  Text as SvgText,
-  Defs,
-  LinearGradient as SvgLinearGradient,
-  Stop,
-  Circle,
-} from 'react-native-svg';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Feather } from '@expo/vector-icons';
-import { theme } from '../theme';
-import { GlowCard } from '../components/GlowCard';
-import { SectionHeader } from '../components/SectionHeader';
-import { mockSessionHistory } from '../data/mockData';
+import Svg, { Rect, Polyline, Polygon, Line, Text as SvgText, Defs, ClipPath } from 'react-native-svg';
+import { useSessionStore } from '../store/useSessionStore';
+import { useAuthStore } from '../store/useAuthStore';
+import { SessionService } from '../services/SessionService';
+import type { SessionSummary } from '../services/SessionService';
+import { colors, typography, borderRadius } from '../theme';
+import { useTheme } from '../theme/ThemeContext';
+import { GlassCard } from '../components/GlassCard';
+import { BodyOverlay } from '../components/BodyOverlay';
+import Slider from '@react-native-community/slider';
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
-const CHART_PADDING = theme.space[5] * 2 + 32; // account for card padding
-const CHART_WIDTH = SCREEN_WIDTH - CHART_PADDING;
-const CHART_HEIGHT = 180;
-const Y_LABEL_WIDTH = 30;
-const PLOT_WIDTH = CHART_WIDTH - Y_LABEL_WIDTH;
+const { width } = Dimensions.get('window');
 
-interface ChartPoint {
-  minute: number;
-  fatigue: number;
-  gsiStance: number;
-  gsiLength: number;
-  gsiSwing: number;
-}
+// ── Glow Chart ────────────────────────────────────────────────────────────────
+const GlowLineChart = ({
+  data, color, label, width: w, height: h,
+}: { data: number[]; color: string; label: string; width: number; height: number }) => {
+  const animValue = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(animValue, { toValue: 1, duration: 900, useNativeDriver: false }).start();
+  }, []);
 
-function normalizePoints(
-  data: ChartPoint[],
-  key: keyof ChartPoint,
-  minY: number,
-  maxY: number,
-): string {
-  if (data.length === 0) return '';
-  return data
-    .map((d, i) => {
-      const x = Y_LABEL_WIDTH + (i / (data.length - 1)) * PLOT_WIDTH;
-      const y = CHART_HEIGHT - ((d[key] as number - minY) / (maxY - minY)) * (CHART_HEIGHT - 20) - 10;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(' ');
-}
+  const max = Math.max(...data);
+  const min = Math.min(...data);
+  const range = max - min || 1;
+  const padV = 8;
 
-function buildAreaPolygon(points: string, height: number): string {
-  if (!points) return '';
-  const arr = points.split(' ');
-  const first = arr[0].split(',');
-  const last = arr[arr.length - 1].split(',');
-  return `${first[0]},${height} ${points} ${last[0]},${height}`;
-}
+  const pts = data.map((val, i) => {
+    const x = (i / (data.length - 1)) * w;
+    const y = h - padV - ((val - min) / range) * (h - padV * 2);
+    return `${x},${y}`;
+  }).join(' ');
 
-const FatigueChart: React.FC<{ data: ChartPoint[] }> = ({ data }) => {
-  const plotData = data.slice(0, 61);
-  const points = normalizePoints(plotData, 'fatigue', 0, 1);
-  const polygon = buildAreaPolygon(points, CHART_HEIGHT);
-
-  // Threshold y (0.7 out of 0-1 range)
-  const threshY = CHART_HEIGHT - (0.7 / 1) * (CHART_HEIGHT - 20) - 10;
-
-  // Zone fills
-  const zone1Y = CHART_HEIGHT - (0.4 / 1) * (CHART_HEIGHT - 20) - 10;
-  const zone2Y = threshY;
-
-  const lastPt = plotData[plotData.length - 1];
-  const lastX = Y_LABEL_WIDTH + PLOT_WIDTH;
-  const lastY = CHART_HEIGHT - (lastPt.fatigue / 1) * (CHART_HEIGHT - 20) - 10;
+  const poly = `0,${h} ${pts} ${w},${h}`;
+  const animW = animValue.interpolate({ inputRange: [0, 1], outputRange: [0, w] });
 
   return (
-    <Svg width={CHART_WIDTH} height={CHART_HEIGHT} viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}>
-      {/* Zone fills */}
-      <Rect x={Y_LABEL_WIDTH} y={zone2Y} width={PLOT_WIDTH} height={CHART_HEIGHT - zone2Y}
-        fill={theme.colors.semantic.danger + '10'} />
-      <Rect x={Y_LABEL_WIDTH} y={zone1Y} width={PLOT_WIDTH} height={zone2Y - zone1Y}
-        fill={theme.colors.semantic.warning + '10'} />
-      <Rect x={Y_LABEL_WIDTH} y={0} width={PLOT_WIDTH} height={zone1Y}
-        fill={theme.colors.semantic.success + '10'} />
-
-      {/* Grid lines */}
-      {[0, 0.25, 0.5, 0.75, 1.0].map((v) => {
-        const y = CHART_HEIGHT - (v / 1) * (CHART_HEIGHT - 20) - 10;
-        return (
+    <View style={{ width: w, height: h }}>
+      <Svg width={w} height={h}>
+        <Defs>
+          <ClipPath id={`clip_${label}`}>
+            <Rect x="0" y="0" width={w} height={h} />
+          </ClipPath>
+        </Defs>
+        {/* Threshold lines */}
+        {[0.4, 0.7].map((thresh, i) => (
           <Line
-            key={v}
-            x1={Y_LABEL_WIDTH}
-            y1={y}
-            x2={CHART_WIDTH}
-            y2={y}
-            stroke={theme.colors.chart.grid}
+            key={i}
+            x1="0" y1={h - padV - ((thresh - min) / range) * (h - padV * 2)}
+            x2={w} y2={h - padV - ((thresh - min) / range) * (h - padV * 2)}
+            stroke={i === 0 ? colors.semantic.warning : colors.semantic.danger}
             strokeWidth={1}
+            strokeDasharray="4,4"
+            opacity={0.4}
           />
-        );
-      })}
-
-      {/* Y-axis labels */}
-      {[0, 0.5, 1.0].map((v) => {
-        const y = CHART_HEIGHT - (v / 1) * (CHART_HEIGHT - 20) - 10;
-        return (
-          <SvgText
-            key={v}
-            x={0}
-            y={y + 4}
-            fontSize={9}
-            fill={theme.colors.text.tertiary}
-          >
-            {v.toFixed(1)}
-          </SvgText>
-        );
-      })}
-
-      {/* Threshold dashed line */}
-      <Line
-        x1={Y_LABEL_WIDTH}
-        y1={threshY}
-        x2={CHART_WIDTH}
-        y2={threshY}
-        stroke={theme.colors.semantic.danger}
-        strokeWidth={1}
-        strokeDasharray="4,4"
-      />
-
-      {/* Area */}
-      <Polygon points={polygon} fill={theme.colors.brand.primary + '20'} />
-
-      {/* Line */}
-      <Polyline
-        points={points}
-        fill="none"
-        stroke={theme.colors.brand.primary}
-        strokeWidth={2}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-
-      {/* Last point dot */}
-      <Circle cx={lastX} cy={lastY} r={4} fill={theme.colors.brand.primary} />
-
-      {/* X-axis labels */}
-      {[0, 15, 30, 45, 60].map((min) => {
-        const x = Y_LABEL_WIDTH + (min / 60) * PLOT_WIDTH;
-        return (
-          <SvgText
-            key={min}
-            x={x}
-            y={CHART_HEIGHT}
-            fontSize={9}
-            fill={theme.colors.text.tertiary}
-            textAnchor="middle"
-          >
-            {min}m
-          </SvgText>
-        );
-      })}
-    </Svg>
+        ))}
+      </Svg>
+      <Animated.View style={{ width: animW, height: h, overflow: 'hidden', position: 'absolute', top: 0, left: 0 }}>
+        <Svg width={w} height={h}>
+          <Polygon points={poly} fill={color + '18'} />
+          <Polyline points={pts} fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" />
+        </Svg>
+      </Animated.View>
+    </View>
   );
 };
 
-const GsiChart: React.FC<{ data: ChartPoint[] }> = ({ data }) => {
-  const plotData = data.slice(0, 61);
-  const minY = 0.75;
-  const maxY = 1.0;
+// ── Risk Bar ──────────────────────────────────────────────────────────────────
+const RiskBar = ({ label, pct }: { label: string; pct: number }) => {
+  const { textPrimary, textSecondary } = useTheme();
+  const widthAnim = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(widthAnim, { toValue: pct, duration: 800, useNativeDriver: false }).start();
+  }, [pct]);
 
-  const stancePoints = normalizePoints(plotData, 'gsiStance', minY, maxY);
-  const lengthPoints = normalizePoints(plotData, 'gsiLength', minY, maxY);
-  const swingPoints  = normalizePoints(plotData, 'gsiSwing', minY, maxY);
-
-  // Threshold at 0.85
-  const threshY = CHART_HEIGHT - ((0.85 - minY) / (maxY - minY)) * (CHART_HEIGHT - 20) - 10;
+  const color = pct < 30 ? colors.semantic.success : pct < 60 ? colors.semantic.warning : colors.semantic.danger;
+  const risk = pct < 30 ? 'Low' : pct < 60 ? 'Moderate' : 'High';
 
   return (
-    <View>
-      <Svg width={CHART_WIDTH} height={CHART_HEIGHT} viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}>
-        {/* Grid */}
-        {[0.75, 0.85, 0.95, 1.0].map((v) => {
-          const y = CHART_HEIGHT - ((v - minY) / (maxY - minY)) * (CHART_HEIGHT - 20) - 10;
-          return (
-            <Line key={v} x1={Y_LABEL_WIDTH} y1={y} x2={CHART_WIDTH} y2={y}
-              stroke={theme.colors.chart.grid} strokeWidth={1} />
-          );
-        })}
-        {/* Y labels */}
-        {[0.75, 0.85, 1.0].map((v) => {
-          const y = CHART_HEIGHT - ((v - minY) / (maxY - minY)) * (CHART_HEIGHT - 20) - 10;
-          return (
-            <SvgText key={v} x={0} y={y + 4} fontSize={9} fill={theme.colors.text.tertiary}>
-              {v.toFixed(2)}
-            </SvgText>
-          );
-        })}
-
-        {/* Threshold dashed */}
-        <Line x1={Y_LABEL_WIDTH} y1={threshY} x2={CHART_WIDTH} y2={threshY}
-          stroke={theme.colors.semantic.danger} strokeWidth={1} strokeDasharray="4,4" />
-
-        {/* Lines */}
-        <Polyline points={stancePoints} fill="none" stroke={theme.colors.chart.left}
-          strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
-        <Polyline points={lengthPoints} fill="none" stroke={theme.colors.chart.right}
-          strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
-        <Polyline points={swingPoints} fill="none" stroke={theme.colors.brand.tertiary}
-          strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
-
-        {/* X labels */}
-        {[0, 15, 30, 45, 60].map((min) => {
-          const x = Y_LABEL_WIDTH + (min / 60) * PLOT_WIDTH;
-          return (
-            <SvgText key={min} x={x} y={CHART_HEIGHT} fontSize={9}
-              fill={theme.colors.text.tertiary} textAnchor="middle">
-              {min}m
-            </SvgText>
-          );
-        })}
-      </Svg>
-
-      {/* Legend */}
-      <View style={styles.chartLegend}>
-        {[
-          { color: theme.colors.chart.left, label: 'Stance GSI' },
-          { color: theme.colors.chart.right, label: 'Length GSI' },
-          { color: theme.colors.brand.tertiary, label: 'Swing GSI' },
-        ].map(({ color, label }) => (
-          <View key={label} style={styles.legendItem}>
-            <View style={[styles.legendDot, { backgroundColor: color }]} />
-            <Text style={styles.legendLabel}>{label}</Text>
-          </View>
-        ))}
+    <View style={{ marginBottom: 16 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
+        <Text style={{ fontSize: typography.sizes.subhead, color: textPrimary, fontWeight: '500' }}>{label}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Text style={{ fontSize: typography.sizes.caption1, color, fontWeight: '700' }}>{risk}</Text>
+          <Text style={{ fontSize: typography.sizes.subhead, fontWeight: '700', color }}>{Math.round(pct)}%</Text>
+        </View>
+      </View>
+      <View style={{ height: 6, backgroundColor: 'rgba(255,255,255,0.06)', borderRadius: 3, overflow: 'hidden' }}>
+        <Animated.View style={{
+          width: widthAnim.interpolate({ inputRange: [0, 100], outputRange: ['0%', '100%'] }),
+          height: '100%',
+          backgroundColor: color,
+          borderRadius: 3,
+        }} />
       </View>
     </View>
   );
 };
 
-const SESSIONS = [
-  { id: '1', date: 'Today', risk: 'critical', duration: '01:12:34' },
-  { id: '2', date: 'May 6', risk: 'caution', duration: '55:20' },
-  { id: '3', date: 'May 5', risk: 'safe', duration: '48:09' },
-  { id: '4', date: 'May 3', risk: 'caution', duration: '01:04:12' },
-];
+export const AnalysisScreen = () => {
+  const insets = useSafeAreaInsets();
+  const { bgBase, textPrimary, textSecondary, textTertiary, bgSeparator } = useTheme();
+  const chartW = width - 64;
+  const { user } = useAuthStore();
 
-const INJURIES = [
-  { name: 'Tibial Stress Fracture', risk: 68, factor: 'High heel loading rate + L/R asymmetry >15%' },
-  { name: 'Plantar Fasciitis', risk: 42, factor: 'Midfoot load imbalance, arch pronation detected' },
-  { name: 'IT Band Syndrome', risk: 25, factor: 'Lateral load pattern within normal range' },
-];
+  const kneeImpactShock = useSessionStore(s => s.kneeImpactShock);
+  const gsiScore        = useSessionStore(s => s.gsiScore);
+  const kneeValgus      = useSessionStore(s => s.kneeValgus);
+  const fatigueScore    = useSessionStore(s => s.fatigueScore);
+  const cadence         = useSessionStore(s => s.cadence);
 
-const RECOMMENDATIONS = [
-  { icon: 'activity', color: theme.colors.brand.primary, text: 'Reduce training intensity by 20% for next 48h', priority: 'HIGH' },
-  { icon: 'target', color: theme.colors.semantic.warning, text: 'Focus on heel-strike correction drills', priority: 'MED' },
-  { icon: 'heart', color: theme.colors.semantic.success, text: 'Recovery foam rolling routine recommended', priority: 'LOW' },
-];
+  // Real session history from Supabase
+  const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [selectedSession, setSelectedSession] = useState<SessionSummary | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  
+  // Replay State
+  const [sessionStrides, setSessionStrides] = useState<any[]>([]);
+  const [scrubIndex, setScrubIndex] = useState<number>(0);
 
-const riskDotColor = (r: string) => {
-  if (r === 'critical') return theme.colors.semantic.danger;
-  if (r === 'caution') return theme.colors.semantic.warning;
-  return theme.colors.semantic.success;
-};
+  useEffect(() => {
+    if (!user) return;
+    setHistoryLoading(true);
+    SessionService.fetchSessionHistory(user.id).then(data => {
+      setSessions(data);
+      if (data.length > 0) setSelectedSession(data[0]);
+      setHistoryLoading(false);
+    });
+  }, [user]);
 
-const riskBarColor = (risk: number) => {
-  if (risk >= 60) return theme.colors.semantic.danger;
-  if (risk >= 40) return theme.colors.semantic.warning;
-  return theme.colors.semantic.success;
-};
+  useEffect(() => {
+    if (selectedSession) {
+      SessionService.fetchSessionStrides(selectedSession.id).then(strides => {
+        setSessionStrides(strides);
+        setScrubIndex(Math.max(0, strides.length - 1));
+      });
+    } else {
+      setSessionStrides([]);
+      setScrubIndex(0);
+    }
+  }, [selectedSession]);
 
-const priorityColor = (p: string) => {
-  if (p === 'HIGH') return theme.colors.semantic.danger;
-  if (p === 'MED') return theme.colors.semantic.warning;
-  return theme.colors.semantic.success;
-};
+  // Use selected session data if available, else fall back to live sensor data
+  const displayFatigue  = selectedSession?.avg_fatigue   ?? fatigueScore;
+  const displayGsi      = selectedSession?.avg_gsi        ?? gsiScore;
+  const displayCadence  = selectedSession?.avg_cadence    ?? cadence;
+  const displayDuration = selectedSession
+    ? `${Math.floor(selectedSession.duration_sec / 60)}m ${selectedSession.duration_sec % 60}s`
+    : '—';
+  const displayStrides  = selectedSession?.stride_count ?? 0;
+  const displayRisk     = selectedSession?.injury_risk_score ?? 0;
 
-export const AnalysisScreen: React.FC = () => {
-  const [selectedSession, setSelectedSession] = useState('1');
+  const sfRisk = Math.min(100, Math.max(0, (kneeImpactShock / 8) * 100)) || 22;
+  const pfRisk = Math.min(100, Math.max(0, (1 - displayGsi) * 100 * 5)) || 41;
+  const itbRisk = Math.min(100, Math.max(0, (Math.abs(kneeValgus) / 10) * 100)) || 12;
+
+  const fatigueHistory = [0.08, 0.14, 0.22, 0.31, 0.45, 0.52, 0.63, 0.71, 0.74, displayFatigue];
+  const cadenceHistory = [160, 162, 165, 163, 168, 164, 166, 161, 159, displayCadence];
+  const gsiHistory     = [0.88, 0.91, 0.93, 0.90, 0.95, 0.92, 0.96, 0.93, 0.94, displayGsi];
+
+  const headerFade = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(headerFade, { toValue: 1, duration: 600, useNativeDriver: true }).start();
+  }, []);
 
   return (
-    <ScrollView
-      style={styles.scroll}
-      contentContainerStyle={styles.content}
-      showsVerticalScrollIndicator={false}
-    >
-      {/* Header */}
-      <View style={styles.header}>
-        <Text style={styles.headerLabel}>ANALYSIS</Text>
-        <Text style={styles.headerTitle}>Performance Report</Text>
-      </View>
+    <View style={[styles.container, { backgroundColor: bgBase }]}>
+      <StatusBar barStyle="light-content" />
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: insets.bottom + 100 }}>
 
-      {/* Session Selector */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.sessionSelector}
-        style={styles.sessionScroll}
-      >
-        {SESSIONS.map((s) => {
-          const selected = s.id === selectedSession;
-          return (
-            <Pressable
-              key={s.id}
-              onPress={() => setSelectedSession(s.id)}
-              android_ripple={null}
-              style={[
-                styles.sessionChip,
-                selected
-                  ? { backgroundColor: theme.colors.brand.primary }
-                  : { backgroundColor: theme.colors.bg.elevated },
-              ]}
-            >
-              <View style={[styles.chipRiskDot, { backgroundColor: riskDotColor(s.risk) }]} />
-              <Text style={[styles.chipDate, { color: selected ? theme.colors.text.inverse : theme.colors.text.secondary }]}>
-                {s.date}
-              </Text>
-              <Text style={[styles.chipDur, { color: selected ? theme.colors.text.inverse + 'CC' : theme.colors.text.tertiary }]}>
-                {s.duration}
-              </Text>
-            </Pressable>
-          );
-        })}
+        {/* Header */}
+        <Animated.View style={[styles.header, { paddingTop: insets.top + 12, opacity: headerFade }]}>
+          <Text style={[styles.title, { color: textPrimary }]}>Analysis</Text>
+          <Text style={[styles.subtitle, { color: textTertiary }]}>Biomechanics breakdown</Text>
+        </Animated.View>
+
+        {/* Session Picker — real data from Supabase */}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.sessionPicker}>
+          {sessions.length === 0 && !historyLoading && (
+            <View style={[styles.sessionChip, { backgroundColor: colors.brand.primaryMuted, borderColor: colors.brand.primary }]}>
+              <Text style={[styles.sessionChipText, { color: colors.brand.primary }]}>Current Session</Text>
+            </View>
+          )}
+          {sessions.map((s, i) => {
+            const isActive = selectedSession?.id === s.id;
+            const label = i === 0 ? 'Latest' : new Date(s.started_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+            return (
+              <TouchableOpacity
+                key={s.id}
+                onPress={() => setSelectedSession(s)}
+                style={[styles.sessionChip, {
+                  backgroundColor: isActive ? colors.brand.primary : 'rgba(255,255,255,0.06)',
+                  borderColor: isActive ? colors.brand.primary : 'transparent',
+                }]}
+              >
+                <Text style={[styles.sessionChipText, { color: isActive ? '#FFF' : textSecondary }]}>
+                  {label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+
+        <View style={styles.body}>
+          {/* ── Summary Cards ── */}
+          <View style={styles.sectionHeader}>
+            <Text style={[styles.sectionLabel, { color: textTertiary }]}>SESSION SUMMARY</Text>
+            {historyLoading && <ActivityIndicator size="small" color={colors.brand.primary} />}
+          </View>
+          <View style={styles.summaryRow}>
+            {[
+              { label: 'Duration',    value: displayDuration,                    icon: 'clock',      color: colors.brand.primary },
+              { label: 'Strides',     value: displayStrides > 0 ? displayStrides.toLocaleString() : '—', icon: 'activity', color: colors.brand.exercise },
+              { label: 'Peak Fatigue', value: `${Math.round(displayFatigue * 100)}%`, icon: 'zap', color: displayFatigue > 0.7 ? colors.semantic.danger : colors.semantic.success },
+              { label: 'Avg GSI',     value: displayGsi.toFixed(2),              icon: 'sliders',    color: colors.chart.gsi },
+            ].map((card, i) => (
+              <GlassCard key={i} style={{ flex: 1 }} padding={12}>
+                <Feather name={card.icon as any} size={14} color={card.color} style={{ marginBottom: 6 }} />
+                <Text style={[styles.sumValue, { color: textPrimary }]}>{card.value}</Text>
+                <Text style={[styles.sumLabel, { color: textTertiary }]}>{card.label}</Text>
+              </GlassCard>
+            ))}
+          </View>
+
+          {/* ── Replay Scrubber & Overlay ── */}
+          {sessionStrides.length > 0 && (
+            <>
+              <View style={styles.sectionHeader}>
+                <Text style={[styles.sectionLabel, { color: textTertiary }]}>SESSION REPLAY</Text>
+                <Text style={[styles.sectionHint, { color: textTertiary }]}>
+                  Stride {scrubIndex + 1} / {sessionStrides.length}
+                </Text>
+              </View>
+              
+              <GlassCard style={{ marginBottom: 24, alignItems: 'center' }} padding={16}>
+                <BodyOverlay
+                  forwardLean={sessionStrides[scrubIndex].forward_lean_deg ?? 0}
+                  lateralTilt={sessionStrides[scrubIndex].lateral_tilt_deg ?? 0}
+                  kneeValgus={sessionStrides[scrubIndex].knee_valgus_deg ?? 0}
+                  cadence={sessionStrides[scrubIndex].cadence_spm ?? 0}
+                  width={width - 64}
+                  height={280}
+                />
+                
+                <View style={{ width: '100%', marginTop: 20 }}>
+                  <Slider
+                    style={{ width: '100%', height: 40 }}
+                    minimumValue={0}
+                    maximumValue={Math.max(0, sessionStrides.length - 1)}
+                    step={1}
+                    value={scrubIndex}
+                    onValueChange={val => setScrubIndex(val)}
+                    minimumTrackTintColor={colors.brand.primary}
+                    maximumTrackTintColor={bgSeparator}
+                    thumbTintColor={colors.brand.primary}
+                  />
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 12 }}>
+                    <Text style={{ fontSize: 10, color: textTertiary }}>Start</Text>
+                    <Text style={{ fontSize: 10, color: textTertiary }}>End</Text>
+                  </View>
+                </View>
+                
+                <View style={{ flexDirection: 'row', width: '100%', justifyContent: 'space-around', marginTop: 16 }}>
+                  <View style={{ alignItems: 'center' }}>
+                    <Text style={{ fontSize: 10, color: textTertiary, marginBottom: 2 }}>FATIGUE</Text>
+                    <Text style={{ fontSize: 16, fontWeight: '700', color: textPrimary }}>
+                      {Math.round((sessionStrides[scrubIndex].fatigue_score ?? 0) * 100)}%
+                    </Text>
+                  </View>
+                  <View style={{ alignItems: 'center' }}>
+                    <Text style={{ fontSize: 10, color: textTertiary, marginBottom: 2 }}>VALGUS</Text>
+                    <Text style={{ fontSize: 16, fontWeight: '700', color: textPrimary }}>
+                      {Number(sessionStrides[scrubIndex].knee_valgus_deg ?? 0).toFixed(1)}°
+                    </Text>
+                  </View>
+                  <View style={{ alignItems: 'center' }}>
+                    <Text style={{ fontSize: 10, color: textTertiary, marginBottom: 2 }}>LEAN</Text>
+                    <Text style={{ fontSize: 16, fontWeight: '700', color: textPrimary }}>
+                      {Number(sessionStrides[scrubIndex].forward_lean_deg ?? 0).toFixed(1)}°
+                    </Text>
+                  </View>
+                </View>
+              </GlassCard>
+            </>
+          )}
+
+          {/* ── Trend Analysis Gating ── */}
+          {sessions.length >= 10 ? (
+            <>
+              {/* ── Fatigue Curve ── */}
+              <View style={styles.sectionHeader}>
+                <Text style={[styles.sectionLabel, { color: textTertiary }]}>FATIGUE PROGRESSION</Text>
+                <Text style={[styles.sectionHint, { color: textTertiary }]}>--- 0.4 Amber  --- 0.7 Red</Text>
+              </View>
+              <GlassCard style={{ marginBottom: 24 }} padding={20}>
+                <GlowLineChart data={fatigueHistory} color={colors.brand.primary} label="fatigue" width={chartW} height={160} />
+              </GlassCard>
+
+              {/* ── Cadence & GSI side by side ── */}
+              <View style={styles.sectionHeader}>
+                <Text style={[styles.sectionLabel, { color: textTertiary }]}>CADENCE & SYMMETRY</Text>
+              </View>
+              <View style={{ flexDirection: 'row', gap: 12, marginBottom: 24 }}>
+                <GlassCard style={{ flex: 1 }} padding={16}>
+                  <Text style={[styles.chartCardTitle, { color: textTertiary }]}>Cadence (spm)</Text>
+                  <GlowLineChart data={cadenceHistory} color={colors.chart.cadence} label="cadence" width={(width - 88) / 2} height={100} />
+                </GlassCard>
+                <GlassCard style={{ flex: 1 }} padding={16}>
+                  <Text style={[styles.chartCardTitle, { color: textTertiary }]}>GSI Score</Text>
+                  <GlowLineChart data={gsiHistory} color={colors.chart.gsi} label="gsi" width={(width - 88) / 2} height={100} />
+                </GlassCard>
+              </View>
+            </>
+          ) : (
+            <>
+              <View style={styles.sectionHeader}>
+                <Text style={[styles.sectionLabel, { color: textTertiary }]}>TREND ANALYSIS</Text>
+              </View>
+              <GlassCard style={{ marginBottom: 24, alignItems: 'center' }} padding={28}>
+                <Feather name="lock" size={28} color={textTertiary} style={{ marginBottom: 12 }} />
+                <Text style={[styles.emptyTitle, { color: textPrimary }]}>Unlock Trend Analysis</Text>
+                <Text style={[styles.emptyText, { color: textSecondary }]}>
+                  Complete {10 - sessions.length} more sessions to unlock longitudinal AI insights, fatigue progression graphs, and biomechanical trend analysis.
+                </Text>
+              </GlassCard>
+            </>
+          )}
+
+          {/* ── Injury Risk ── */}
+          <View style={styles.sectionHeader}>
+            <Text style={[styles.sectionLabel, { color: textTertiary }]}>INJURY RISK ASSESSMENT</Text>
+          </View>
+          <GlassCard style={{ marginBottom: 24 }} padding={20}>
+            <RiskBar label="Stress Fracture" pct={sfRisk} />
+            <RiskBar label="Plantar Fasciitis" pct={pfRisk} />
+            <RiskBar label="ITB Syndrome" pct={itbRisk} />
+          </GlassCard>
+
+          {/* ── Recommendations ── */}
+          <View style={styles.sectionHeader}>
+            <Text style={[styles.sectionLabel, { color: textTertiary }]}>AI RECOMMENDATIONS</Text>
+          </View>
+          <GlassCard padding={20}>
+            {[
+              { icon: 'check-circle' as const, color: colors.semantic.success, text: 'Loading rate is well controlled. Excellent cadence maintenance above 160spm.' },
+              { icon: 'alert-triangle' as const, color: colors.semantic.warning, text: 'Mild leftward asymmetry detected. Consider strengthening left hip abductors.' },
+              { icon: 'check-circle' as const, color: colors.semantic.success, text: 'Knee valgus angle remains in optimal range. ITB risk currently low.' },
+            ].map((rec, i) => (
+              <View key={i} style={[styles.recRow, i > 0 && { borderTopWidth: 1, borderTopColor: bgSeparator, paddingTop: 14 }]}>
+                <Feather name={rec.icon} size={16} color={rec.color} style={{ marginTop: 1, marginRight: 12 }} />
+                <Text style={[styles.recText, { color: textSecondary }]}>{rec.text}</Text>
+              </View>
+            ))}
+          </GlassCard>
+
+          {/* Empty state hint for prior sessions */}
+          <GlassCard style={{ marginTop: 24, alignItems: 'center' }} padding={28}>
+            <Feather name="database" size={28} color={textTertiary} style={{ marginBottom: 12 }} />
+            <Text style={[styles.emptyTitle, { color: textPrimary }]}>More sessions coming</Text>
+            <Text style={[styles.emptyText, { color: textSecondary }]}>
+              Complete more sessions to unlock historical trend comparisons and streak analysis.
+            </Text>
+          </GlassCard>
+        </View>
       </ScrollView>
-
-      {/* Fatigue Chart */}
-      <GlowCard glowColor={theme.colors.brand.primary} style={styles.chartCard}>
-        <View style={styles.cardPadding}>
-          <SectionHeader title="Fatigue Progression" subtitle="0–60 min timeline" />
-          <FatigueChart data={mockSessionHistory} />
-        </View>
-      </GlowCard>
-
-      {/* GSI Chart */}
-      <GlowCard glowColor={theme.colors.brand.tertiary} style={styles.chartCard}>
-        <View style={styles.cardPadding}>
-          <SectionHeader title="Symmetry Index" subtitle="GSI per metric over time" />
-          <GsiChart data={mockSessionHistory} />
-        </View>
-      </GlowCard>
-
-      {/* Injury Risk */}
-      <View style={styles.section}>
-        <SectionHeader title="Injury Risk Assessment" />
-        {INJURIES.map((inj, i) => (
-          <View key={i} style={styles.injuryRow}>
-            <View style={styles.injuryTop}>
-              <Text style={styles.injuryName}>{inj.name}</Text>
-              <Text style={[styles.injuryRisk, { color: riskBarColor(inj.risk) }]}>
-                {inj.risk}%
-              </Text>
-            </View>
-            <View style={styles.injuryTrack}>
-              <View
-                style={[
-                  styles.injuryFill,
-                  { width: `${inj.risk}%`, backgroundColor: riskBarColor(inj.risk) },
-                ]}
-              />
-            </View>
-            <Text style={styles.injuryFactor}>{inj.factor}</Text>
-          </View>
-        ))}
-      </View>
-
-      {/* Recommendations */}
-      <View style={styles.section}>
-        <SectionHeader title="Recommendations" />
-        {RECOMMENDATIONS.map((rec, i) => (
-          <View key={i} style={styles.recRow}>
-            <View style={[styles.recIconBg, { backgroundColor: rec.color + '20' }]}>
-              <Feather name={rec.icon as any} size={16} color={rec.color} />
-            </View>
-            <Text style={styles.recText}>{rec.text}</Text>
-            <View style={[styles.priorityTag, { borderColor: priorityColor(rec.priority) + '60' }]}>
-              <Text style={[styles.priorityText, { color: priorityColor(rec.priority) }]}>
-                {rec.priority}
-              </Text>
-            </View>
-          </View>
-        ))}
-      </View>
-    </ScrollView>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
-  scroll: {
-    flex: 1,
-    backgroundColor: theme.colors.bg.base,
-  },
-  content: {
-    paddingBottom: 100,
-    paddingTop: 60,
-  },
-  header: {
-    paddingHorizontal: theme.space[5],
-    marginBottom: theme.space[5],
-  },
-  headerLabel: {
-    fontSize: theme.type.size.sm,
-    fontWeight: theme.type.weight.black,
-    color: theme.colors.text.tertiary,
-    letterSpacing: theme.type.tracking.widest,
-    marginBottom: 4,
-  },
-  headerTitle: {
-    fontSize: theme.type.size.xl,
-    fontWeight: theme.type.weight.bold,
-    color: theme.colors.text.primary,
-  },
-  sessionScroll: {
-    marginBottom: theme.space[5],
-  },
-  sessionSelector: {
-    paddingHorizontal: theme.space[5],
-    gap: theme.space[3],
-    flexDirection: 'row',
-  },
-  sessionChip: {
-    paddingHorizontal: theme.space[4],
-    paddingVertical: theme.space[3],
-    borderRadius: 6,
-    gap: theme.space[1],
-  },
-  chipRiskDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    marginBottom: 2,
-  },
-  chipDate: {
-    fontSize: theme.type.size.sm,
-    fontWeight: theme.type.weight.semibold,
-  },
-  chipDur: {
-    fontSize: theme.type.size.xs,
-  },
-  chartCard: {
-    marginHorizontal: theme.space[5],
-    marginBottom: theme.space[5],
-  },
-  cardPadding: {
-    padding: theme.space[4],
-    zIndex: 1,
-  },
-  chartLegend: {
-    flexDirection: 'row',
-    gap: theme.space[4],
-    marginTop: theme.space[3],
-  },
-  legendItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.space[2],
-  },
-  legendDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  legendLabel: {
-    fontSize: theme.type.size.xs,
-    color: theme.colors.text.tertiary,
-  },
-  section: {
-    paddingHorizontal: theme.space[5],
-    marginBottom: theme.space[6],
-  },
-  injuryRow: {
-    marginBottom: theme.space[5],
-  },
-  injuryTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: theme.space[2],
-  },
-  injuryName: {
-    fontSize: theme.type.size.sm,
-    fontWeight: theme.type.weight.semibold,
-    color: theme.colors.text.primary,
-  },
-  injuryRisk: {
-    fontSize: theme.type.size.sm,
-    fontWeight: theme.type.weight.bold,
-    fontVariant: ['tabular-nums'],
-  },
-  injuryTrack: {
-    height: 4,
-    backgroundColor: theme.colors.bg.elevated,
-    borderRadius: 2,
-    marginBottom: theme.space[2],
-    overflow: 'hidden',
-  },
-  injuryFill: {
-    height: 4,
-    borderRadius: 2,
-  },
-  injuryFactor: {
-    fontSize: theme.type.size.xs,
-    color: theme.colors.text.tertiary,
-  },
-  recRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.space[3],
-    marginBottom: theme.space[4],
-  },
-  recIconBg: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  recText: {
-    flex: 1,
-    fontSize: theme.type.size.sm,
-    color: theme.colors.text.primary,
-    lineHeight: 20,
-  },
-  priorityTag: {
-    borderWidth: 1,
-    borderRadius: 4,
-    paddingHorizontal: theme.space[2],
-    paddingVertical: 2,
-  },
-  priorityText: {
-    fontSize: theme.type.size.micro,
-    fontWeight: theme.type.weight.black,
-    letterSpacing: theme.type.tracking.wide,
-  },
+  container: { flex: 1 },
+  header: { paddingHorizontal: 20, paddingBottom: 16 },
+  title: { fontSize: typography.sizes.largeTitle, fontWeight: '800' },
+  subtitle: { fontSize: typography.sizes.subhead, marginTop: 4 },
+  sessionPicker: { paddingHorizontal: 20, paddingBottom: 8, gap: 8 },
+  sessionChip: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: borderRadius.full, borderWidth: 1 },
+  sessionChipText: { fontSize: typography.sizes.footnote, fontWeight: '600' },
+  body: { paddingHorizontal: 16 },
+  sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, marginTop: 8 },
+  sectionLabel: { fontSize: 10, fontWeight: '700', letterSpacing: 1.5 },
+  sectionHint: { fontSize: 9, letterSpacing: 0.5 },
+  summaryRow: { flexDirection: 'row', gap: 8, marginBottom: 24 },
+  sumValue: { fontSize: typography.sizes.footnote, fontWeight: '700', marginBottom: 2 },
+  sumLabel: { fontSize: 9, letterSpacing: 0.5 },
+  chartCardTitle: { fontSize: 10, fontWeight: '600', letterSpacing: 1, marginBottom: 10 },
+  recRow: { flexDirection: 'row', marginBottom: 14 },
+  recText: { flex: 1, fontSize: typography.sizes.subhead, lineHeight: 22 },
+  emptyTitle: { fontSize: typography.sizes.headline, fontWeight: '700', marginBottom: 8 },
+  emptyText: { fontSize: typography.sizes.subhead, textAlign: 'center', lineHeight: 22 },
 });

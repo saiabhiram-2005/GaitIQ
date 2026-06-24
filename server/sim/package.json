@@ -1,0 +1,16 @@
+{
+  "name": "insole-sim-server",
+  "version": "1.0.0",
+  "description": "ESP32 BLE simulator for smart insole system",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "nodemon index.js"
+  },
+  "dependencies": {
+    "ws": "^8.16.0"
+  },
+  "devDependencies": {
+    "nodemon": "^3.0.0"
+  }
+}
